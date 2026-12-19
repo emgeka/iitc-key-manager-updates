@@ -4,7 +4,7 @@
 // @namespace      https://github.com/emgeka/iitc-key-manager
 // @author         emgeka
 // @category       Misc
-// @version        0.1.0.004
+// @version        0.1.0.005
 // @updateURL      https://raw.githubusercontent.com/emgeka/iitc-key-manager-updates/main/iitc-key-manager.user.js
 // @downloadURL    https://raw.githubusercontent.com/emgeka/iitc-key-manager-updates/main/iitc-key-manager.user.js
 // @description    Portal-Schlüssel in IITC Keys prüfen, ändern und austauschen.
@@ -136,7 +136,7 @@ function wrapper(info) {
       #ekm .warn{color:#ffd090} #ekm [hidden]{display:none!important}
       #ekmLaunch{font:bold 14px system-ui;min-width:44px;background:#113643;color:#78f3dc}
       </style>
-      <header><div class="line"><b>Key Manager <small>0.1.0 · Beta 4</small></b>
+      <header><div class="line"><b>Key Manager <small>0.1.0 · Beta 5</small></b>
       <button id="kmUpdates" aria-expanded="false" aria-controls="kmChannels">Updates ▾</button><button id="kmClose" aria-label="Schließen">✕</button></div>
       <div id="kmTotal"></div>
       <div class="line"><button id="kmStock">Bestand</button><button id="kmEdit">Import & Korrektur</button></div></header>
@@ -266,9 +266,11 @@ function wrapper(info) {
         row.className='line row';
         const label=document.createElement('div'); label.className='grow';
         label.textContent=r.title || (r.guid?'Name unbekannt':'GUID fehlt');
-        const sub=document.createElement('small');
-        sub.textContent=r.guid;
-        label.append(sub);
+        if (!list) {
+          const sub=document.createElement('small');
+          sub.textContent=r.guid;
+          label.append(sub);
+        }
         if (list) {
           const btn=document.createElement('button');
           btn.textContent=r.count+' × ändern'; btn.onclick=()=>edit(r.guid);
@@ -466,7 +468,7 @@ function wrapper(info) {
         button.setAttribute('aria-pressed',String(key===id));
       }
       if(id===activeChannel) {
-        status.textContent=target.name+' ist installiert. IITC verwaltet die automatischen Updates.';
+        status.textContent=target.name+' ist installiert. IITC verwaltet die automatischen Updates. In IITC Mobile sofort prüfen unter Einstellungen → Erweiterte Einstellungen → Updates für Benutzerplugins → Pluginupdate erzwingen.';
         return;
       }
       status.textContent=target.name+' wird auf GitHub geprüft …';
@@ -591,7 +593,7 @@ function wrapper(info) {
 }
 (function(){
   const script=document.createElement('script');
-  script.textContent='('+wrapper.toString()+')('+JSON.stringify({script:{name:'Key Manager',version:'0.1.0.004'}})+');';
+  script.textContent='('+wrapper.toString()+')('+JSON.stringify({script:{name:'Key Manager',version:'0.1.0.005'}})+');';
   (document.head||document.documentElement).append(script);
   script.remove();
 })();
