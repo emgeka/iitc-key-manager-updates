@@ -4,7 +4,7 @@
 // @namespace      https://github.com/emgeka/iitc-key-manager
 // @author         emgeka
 // @category       Misc
-// @version        0.1.0.005
+// @version        0.1.0.006
 // @updateURL      https://raw.githubusercontent.com/emgeka/iitc-key-manager-updates/main/iitc-key-manager.user.js
 // @downloadURL    https://raw.githubusercontent.com/emgeka/iitc-key-manager-updates/main/iitc-key-manager.user.js
 // @description    Portal-Schlüssel in IITC Keys prüfen, ändern und austauschen.
@@ -25,6 +25,8 @@ function wrapper(info) {
       beta: {name:'Beta',url:feed+'iitc-key-manager.user.js'}
     };
     const prefix = 'emgeka.keyManager.v1.';
+    const stepJournal=prefix+'lastStep';
+    let displayed=null, stepping=false;
     const journal = prefix + 'undo';
     const valid = g => typeof g === 'string' && /^[a-zA-Z0-9._:-]+$/.test(g) &&
       !(g in Object.prototype) && !['keys','prototype'].includes(g);
@@ -132,11 +134,14 @@ function wrapper(info) {
       #ekm button:disabled{opacity:.45;cursor:default}
       #ekm .active,#ekm #kmApply,#ekm button:enabled:hover{background:#65e8cf;color:#00242c}
       #ekm small{display:block;color:#a6c9d1;font-size:13px}
+      #ekm .step{display:flex;align-items:center;gap:3px;max-width:100%}
+      #ekm .step button{width:44px;height:44px;padding:0;font:600 23px/1 system-ui;touch-action:manipulation;user-select:none}
+      #ekm .step span{font:600 18px system-ui;font-variant-numeric:tabular-nums;min-width:4ch;text-align:center}
       #ekm .row{padding:9px 0;border-bottom:1px solid #29505d}
       #ekm .warn{color:#ffd090} #ekm [hidden]{display:none!important}
       #ekmLaunch{font:bold 14px system-ui;min-width:44px;background:#113643;color:#78f3dc}
       </style>
-      <header><div class="line"><b>Key Manager <small>0.1.0 · Beta 5</small></b>
+      <header><div class="line"><b>Key Manager <small>0.1.0 · Beta 6</small></b>
       <button id="kmUpdates" aria-expanded="false" aria-controls="kmChannels">Updates ▾</button><button id="kmClose" aria-label="Schließen">✕</button></div>
       <div id="kmTotal"></div>
       <div class="line"><button id="kmStock">Bestand</button><button id="kmEdit">Import & Korrektur</button></div></header>
@@ -153,7 +158,7 @@ function wrapper(info) {
           <small>Falls IITC nicht öffnet, die URL in der Pluginverwaltung installieren. Vorhandenes Plugin ersetzen und Karte neu laden.</small>
         </div>
       </section>
-      <div id="kmRecovery" class="warn"></div><button id="kmUndo">Letzte Änderung zurücknehmen</button>
+      <div id="kmRecovery" class="warn"></div><button id="kmUndo">Letzte Übernahme zurücknehmen</button>
       <div id="kmSource" hidden>
       <div class="row"><button id="kmSelected">Markiertes Portal</button>
       <input id="kmGuid" placeholder="Portal-GUID" aria-label="Portal-GUID">
@@ -172,12 +177,12 @@ function wrapper(info) {
       </main>
       <footer><small>Aktiver IITC Sync kann Änderungen und Rücknahmen an andere Geräte weitergeben.</small>
       <div id="kmMsg" role="status" class="warn"></div>
-      <button id="kmApply">Auswahl übernehmen</button><button id="kmCancel" hidden>Abbrechen</button></footer>`;
+      <button id="kmStepUndo" hidden>Letzten Tipp zurücknehmen</button><button id="kmApply">Auswahl übernehmen</button><button id="kmCancel" hidden>Abbrechen</button></footer>`;
     document.body.append(box);
     const el = id => box.querySelector('#km'+id);
     const msg = t => el('Msg').textContent = t;
-    function backup() {
-      const raw = localStorage.getItem(journal);
+    function backup(key=journal) {
+      const raw = localStorage.getItem(key);
       if (raw === null) return null;
       const j = JSON.parse(raw);
       const seen = new Set();
@@ -187,10 +192,10 @@ function wrapper(info) {
         throw Error('Sicherung beschädigt');
       return j;
     }
-    function save(j) {
+    function save(j,key=journal) {
       const data = JSON.stringify(j);
-      localStorage.setItem(journal,data);
-      if (localStorage.getItem(journal)!==data) throw Error('Sicherung fehlgeschlagen');
+      localStorage.setItem(key,data);
+      if (localStorage.getItem(key)!==data) throw Error('Sicherung fehlgeschlagen');
     }
     function recovery() {
       el('Undo').hidden = true;
@@ -207,8 +212,16 @@ function wrapper(info) {
         return false;
       }
     }
+    function stepUndoState() {
+      const btn=el('StepUndo');
+      btn.hidden=section!=='stock' || busy;
+      try {
+        const last=backup(stepJournal)?.rows[0];
+        btn.disabled=!writable() || !last || last.status==='back' || count(last.g)!==last.to;
+      } catch { btn.disabled=true; }
+    }
     function refresh() {
-      collect();
+      if(!stepping) collect();
       stock = [];
       let sum = 0n, invalid = 0;
       for (const g of Object.keys(keys()?.keys || {})) {
@@ -226,11 +239,12 @@ function wrapper(info) {
         (cacheError?'Namensspeicher voll. Neue Namen nur in dieser Sitzung.':'');
       el('Copy').disabled = el('Export').disabled = !keys() || invalid>0;
       recovery();
-      render();
+      stepUndoState();
+      if(!stepping) render();
     }
     function choose(mode) {
       if(!el('Channels').hidden) showChannels(false);
-      section=mode; page=0; box.scrollTop=0; msg(''); refresh();
+      displayed=null; section=mode; page=0; box.scrollTop=0; msg(''); refresh();
     }
     function invalidate() {
       if (!preview.length || busy) return;
@@ -254,7 +268,19 @@ function wrapper(info) {
       el('Source').hidden=list; el('Inventory').hidden=!list; el('Apply').hidden=list;
       el('Stock').classList.toggle('active',list); el('Edit').classList.toggle('active',!list);
       const query=el('Search').value.trim().toLowerCase();
-      const rows=list ? stock.filter(r=>(r.guid+' '+r.title).toLowerCase().includes(query)) :
+      // Keep locally zeroed rows at their original positions until the view changes.
+      if(list) {
+        const latest=new Map(stock.map(r=>[r.guid,r]));
+        const keep=[];
+        for(const old of displayed || []) {
+          const fresh=latest.get(old.guid);
+          if(fresh) { keep.push(fresh); latest.delete(old.guid); }
+          else if(old.count===0 && count(old.guid)===0) keep.push(old);
+        }
+        displayed=keep.concat([...latest.values()]);
+      }
+      stepUndoState();
+      const rows=list ? displayed.filter(r=>(r.guid+' '+r.title).toLowerCase().includes(query)) :
         preview.filter(r=>!el('Hide').checked || !r.same);
       const pages=Math.max(1,Math.ceil(rows.length/30));
       page=Math.min(page,pages-1);
@@ -272,9 +298,22 @@ function wrapper(info) {
           label.append(sub);
         }
         if (list) {
-          const btn=document.createElement('button');
-          btn.textContent=r.count+' × ändern'; btn.onclick=()=>edit(r.guid);
-          row.append(label,btn);
+          const group=document.createElement('div'); group.className='step';
+          const minus=document.createElement('button'), plus=document.createElement('button');
+          const amount=document.createElement('span');
+          amount.setAttribute('aria-live','polite');
+          minus.textContent='−'; plus.textContent='+';
+          const name=r.title || r.guid;
+          minus.setAttribute('aria-label',name+' – einen Schlüssel abziehen');
+          plus.setAttribute('aria-label',name+' – einen Schlüssel hinzufügen');
+          function paint() {
+            amount.textContent=String(r.count);
+            minus.disabled=!writable() || r.count===0;
+            plus.disabled=!writable() || r.count===Number.MAX_SAFE_INTEGER;
+          }
+          minus.onclick=()=>step(r,-1,paint);
+          plus.onclick=()=>step(r,1,paint);
+          paint(); group.append(minus,amount,plus); row.append(label,group);
         } else {
           const check=document.createElement('input'); check.type='checkbox';
           check.disabled=!r.allowed; check.checked=!!r.selected;
@@ -290,7 +329,7 @@ function wrapper(info) {
       selection();
     }
     function lock(value) {
-      busy=value; stop=false;
+      busy=value; stop=false; stepUndoState();
       box.querySelector('main').inert=value;
       box.querySelector('header').inert=value;
       el('Apply').disabled=true; el('Cancel').hidden=!value;
@@ -362,10 +401,40 @@ function wrapper(info) {
           Object.keys(k.keys).some(g=>disk[g]!==k.keys[g]))
         throw Error('Speicher und IITC Keys weichen ab. IITC neu laden.');
     }
-    async function change(undo) {
-      if (busy || !writable() || !recovery()) return;
+    function step(row,delta,paint) {
+      if(busy || stepping || section!=='stock' || !writable()) return;
+      const k=keys(), g=row.guid, from=row.count, to=from+delta;
+      if(!quantity(to)) return;
+      let attempted=false;
+      try {
+        checkDisk(k);
+        if(count(g)!==from) throw Error('Bestand wurde geändert. Bitte erneut prüfen.');
+        const previous=backup(stepJournal);
+        if(previous && previous.state!=='done' &&
+           previous.rows.some(r=>r.status==='pending' && count(r.g)===r.to))
+          if(!confirm('Letzter Tipp unterbrochen. Aktuellen Wert behalten und mit der Änderung fortfahren?')) return;
+        const entry={g,from,to,status:'pending'};
+        const j={state:'running',rows:[entry]};
+        save(j,stepJournal);
+        stepping=true; attempted=true;
+        k.addKey(delta,g);
+        if(count(g)!==to) throw Error('Zielwert nicht erreicht.');
+        entry.status='ok'; j.state='done'; save(j,stepJournal);
+        row.count=to;
+        paint();
+        msg('');
+        refresh();
+      } catch(e) {
+        stepping=false;
+        refresh();
+        msg(attempted?'Speicherfehler. IITC neu laden und Bestand prüfen.':
+          e.name==='QuotaExceededError'?'Speicher voll. Keine Änderung.':e.message);
+      } finally { stepping=false; }
+    }
+    async function change(undo,key=journal) {
+      if (busy || !writable() || (key===journal && !recovery())) return;
       const k=keys();
-      let j=backup(), rows, same=0, failed=0, done=0, unknown=0, reason='', started=false;
+      let j=backup(key), rows, same=0, failed=0, done=0, unknown=0, reason='', started=false;
       if (undo) {
         rows=j?.rows.filter(r=>['ok','pending'].includes(r.status)).reverse();
         if (!rows?.length) return;
@@ -373,8 +442,9 @@ function wrapper(info) {
         const conflicts=rows.filter(r=>count(r.g)!==r.to && count(r.g)!==r.from);
         const details=conflicts.slice(0,5).map(r=>r.g+' ('+count(r.g)+')').join('\n');
         const uncertain=possible.filter(r=>r.status==='pending');
-        if(uncertain.length && !confirm('Schreibvorgang unterbrochen. Nur fortfahren, wenn dieser Zielwert aus dem Import stammt: '+uncertain.map(r=>r.g+' → '+r.to).join(', '))) return;
-        if(!confirm(possible.length+' Werte zurücksetzen? '+conflicts.length+' Konflikte bleiben geschützt.\n'+details+
+        if(uncertain.length && !confirm('Schreibvorgang unterbrochen. Nur fortfahren, wenn dieser Zielwert aus der letzten Änderung stammt: '+uncertain.map(r=>r.g+' → '+r.to).join(', '))) return;
+        if(key===stepJournal && possible.length && !confirm((title(rows[0].g)||rows[0].g)+' von '+rows[0].to+' auf '+rows[0].from+' zurücksetzen?')) return;
+        if(key===journal && !confirm(possible.length+' Werte zurücksetzen? '+conflicts.length+' Konflikte bleiben geschützt.\n'+details+
           '\nAktiver IITC Sync kann die Rücknahme weitergeben.')) return;
         j.state='undo';
       } else {
@@ -394,7 +464,7 @@ function wrapper(info) {
         checkDisk(k);
         const stale=rows.filter(r=>count(r.g)!==r.from);
         if(!undo && stale.length) throw Error('Bestand geändert. Erneut prüfen: '+stale.slice(0,3).map(r=>r.g).join(', '));
-        save(j); started=true;
+        save(j,key); started=true;
         let lastYield=Date.now();
         for (let i=0;i<rows.length;i++) {
           const r=rows[i];
@@ -403,25 +473,25 @@ function wrapper(info) {
             await pause(); lastYield=Date.now();
             if(stop) { reason='Abgebrochen.'; break; }
             checkDisk(k);
-            if(localStorage.getItem(journal)!==JSON.stringify(j)) throw Error('Sicherung extern geändert.');
+            if(localStorage.getItem(key)!==JSON.stringify(j)) throw Error('Sicherung extern geändert.');
           }
           const before=undo?r.to:r.from, after=undo?r.from:r.to;
           if(k!==keys()) throw Error('IITC Keys gewechselt.');
           if(count(r.g)!==before) {
-            if(undo && count(r.g)===after) { same++; r.status='back'; save(j); continue; }
+            if(undo && count(r.g)===after) { same++; r.status='back'; save(j,key); continue; }
             unknown++; reason='Konflikt bei '+r.g+'. Geschützt.'; continue;
           }
           // Mark only the imminent write. A crash must never offer untouched rows for undo.
-          if(!undo) { r.status='pending'; save(j); }
+          if(!undo) { r.status='pending'; save(j,key); }
           try {
             k.addKey(after-before,r.g);
             if(count(r.g)!==after) throw Error('Zielwert nicht erreicht');
           } catch(e) {
             failed++; throw Error('Schreibfehler bei '+r.g+'. IITC neu laden und Sicherung prüfen.');
           }
-          done++; r.status=undo?'back':'ok'; save(j);
+          done++; r.status=undo?'back':'ok'; save(j,key);
         }
-        j.state=stop?'stopped':'done'; save(j);
+        j.state=stop?'stopped':'done'; save(j,key);
         if(!undo) {
           const completed=new Set(rows.filter(r=>r.status==='ok').map(r=>r.g));
           for(const r of preview) if(completed.has(r.guid) && r.title && !r.mismatch) remember(r.guid,r.title);
@@ -432,7 +502,7 @@ function wrapper(info) {
         reason=e.name==='QuotaExceededError'?'Speicher voll. Vorgang gestoppt.':e.message;
       } finally {
         lock(false);
-        if(started) {
+        if(started && key===journal) {
           preview=[]; el('Meta').textContent=''; choose('stock');
         } else refresh();
         const untouched=rows.length-done-failed-(undo?same:0);
@@ -535,6 +605,7 @@ function wrapper(info) {
     el('All').onclick=()=>{for(const r of preview) if(r.auto) r.selected=true;render();};
     el('None').onclick=()=>{for(const r of preview) r.selected=false;render();};
     el('Apply').onclick=()=>change(false);
+    el('StepUndo').onclick=()=>change(true,stepJournal);
     el('Undo').onclick=()=>change(true);
     el('Cancel').onclick=()=>{stop=true;el('Cancel').disabled=true;};
     el('Copy').onclick=()=>{
@@ -557,6 +628,7 @@ function wrapper(info) {
     el('Load').onclick=lookup;
     let timer;
     function updated() {
+      if(stepping) return;
       clearTimeout(timer);
       timer=setTimeout(()=>{
         if(busy) return;
@@ -593,7 +665,7 @@ function wrapper(info) {
 }
 (function(){
   const script=document.createElement('script');
-  script.textContent='('+wrapper.toString()+')('+JSON.stringify({script:{name:'Key Manager',version:'0.1.0.005'}})+');';
+  script.textContent='('+wrapper.toString()+')('+JSON.stringify({script:{name:'Key Manager',version:'0.1.0.006'}})+');';
   (document.head||document.documentElement).append(script);
   script.remove();
 })();
