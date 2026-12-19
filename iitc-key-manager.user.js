@@ -4,7 +4,7 @@
 // @namespace      https://github.com/emgeka/iitc-key-manager
 // @author         emgeka
 // @category       Misc
-// @version        0.1.0.007
+// @version        0.1.0.008
 // @updateURL      https://raw.githubusercontent.com/emgeka/iitc-key-manager-updates/main/iitc-key-manager.user.js
 // @downloadURL    https://raw.githubusercontent.com/emgeka/iitc-key-manager-updates/main/iitc-key-manager.user.js
 // @description    Portal-Schlüssel in IITC Keys prüfen, ändern und austauschen.
@@ -151,7 +151,7 @@ function wrapper(info) {
         <div class="line"><button class="grow" id="kmRemoveNo" autofocus>Abbrechen</button>
         <button class="grow" id="kmRemoveYes">Entfernen</button></div>
       </dialog>
-      <header><div class="line"><b>Key Manager <small>0.1.0 · Beta 7</small></b>
+      <header><div class="line"><b>Key Manager <small>0.1.0 · Beta 8</small></b>
       <button id="kmUpdates" aria-expanded="false" aria-controls="kmChannels">Updates ▾</button><button id="kmClose" aria-label="Schließen">✕</button></div>
       <div id="kmTotal"></div>
       <div class="line"><button id="kmStock">Bestand</button><button id="kmEdit">Import & Korrektur</button></div></header>
@@ -160,6 +160,8 @@ function wrapper(info) {
         <b>Update-Kanal</b>
         <div class="line"><button class="grow" id="kmStable">Stable</button><button class="grow" id="kmBeta">Beta</button></div>
         <small>Stable enthält freigegebene Versionen. Beta bringt neue Funktionen zum Testen.</small>
+        <p id="kmInstalled"></p>
+        <button id="kmCheck">Jetzt nach Updates suchen</button>
         <p id="kmChannelStatus" role="status"></p>
         <div id="kmInstall" hidden>
           <div class="line"><a id="kmLink" target="_blank" rel="noopener noreferrer" style="color:#65e8cf;padding:10px 0">Installation öffnen ↗</a>
@@ -167,6 +169,7 @@ function wrapper(info) {
           <input readonly hidden id="kmAddress" aria-label="Installationsadresse">
           <small>Falls IITC nicht öffnet, die URL in der Pluginverwaltung installieren. Vorhandenes Plugin ersetzen und Karte neu laden.</small>
         </div>
+        <small>IITC Mobile · Einstellungen → Erweiterte Einstellungen → Updates für Benutzerplugins → Pluginupdate erzwingen</small>
       </section>
       <div id="kmRecovery" class="warn"></div><button id="kmUndo">Letzte Übernahme zurücknehmen</button>
       <div id="kmSource" hidden>
@@ -556,7 +559,25 @@ function wrapper(info) {
     }
     for (const id of ['Text','Guid','Count']) el(id).oninput=invalidate;
     // The host reads update URLs from the installed header. Only an installation changes channels.
-    let checkId=0, controller;
+    const installed=info.script.version;
+    const cacheKey=prefix+'update.'+activeChannel+'.'+installed;
+    const versionOK=v=>typeof v==='string' && /^\d{1,8}(?:\.\d{1,8}){2,3}$/.test(v);
+    function compareVersions(a,b) {
+      const left=a.split('.').map(Number), right=b.split('.').map(Number);
+      for(let i=0;i<4;i++) {
+        const d=(left[i]||0)-(right[i]||0);
+        if(d) return d;
+      }
+      return 0;
+    }
+    const cachedUpdate=read(cacheKey,null);
+    let latest=versionOK(cachedUpdate?.version) && Number.isSafeInteger(cachedUpdate.at)?cachedUpdate:null;
+    let selectedChannel=activeChannel, checkId=0, controller, running=null, checkFailed=false;
+    el('Installed').textContent='Installiert · '+channels[activeChannel].name+' '+installed;
+    function badge() {
+      const newer=!checkFailed && latest && compareVersions(latest.version,installed)>0;
+      el('Updates').textContent=(newer?'Updates • Neu':'Updates')+(el('Channels').hidden?' ▾':' ▴');
+    }
     function cancelCheck() {
       checkId++;
       controller?.abort();
@@ -566,52 +587,93 @@ function wrapper(info) {
       cancelCheck();
       el('Channels').hidden=!show;
       el('Updates').setAttribute('aria-expanded',String(show));
-      el('Updates').textContent=show?'Updates ▴':'Updates ▾';
+      badge();
       if(show) { box.scrollTop=0; selectChannel(activeChannel); }
+    }
+    async function fetchVersion(target,request,force) {
+      const timer=setTimeout(()=>request.abort(),10000);
+      try {
+        const url=target.url+(force?'?check='+Date.now():'');
+        const response=await fetch(url,{signal:request.signal,credentials:'omit',
+          referrerPolicy:'no-referrer',cache:'no-store',redirect:'error'});
+        if(response.status===404) return null;
+        if(!response.ok) throw Error();
+        // Validate metadata only. Never execute the downloaded source.
+        const text=await response.text();
+        const header=text.match(/^\/\/ ==UserScript==([\s\S]*?)\/\/ ==\/UserScript==/);
+        if(!header) throw Error();
+        const meta=Object.fromEntries(Array.from(header[1].matchAll(/^\/\/\s*@(\S+)[ \t]+(.+)$/gm),m=>[m[1],m[2].trim()]));
+        if(meta.id!=='iitc-plugin-key-manager@emgeka' || meta.updateURL!==target.url ||
+           meta.downloadURL!==target.url || !versionOK(meta.version)) throw Error();
+        return meta.version;
+      } finally { clearTimeout(timer); }
+    }
+    function installLink(target,label) {
+      el('Link').href=el('Address').value=target.url;
+      el('Link').textContent=label+' ↗';
+      el('Install').hidden=false;
+    }
+    function showResult() {
+      badge();
+      if(selectedChannel!==activeChannel) return;
+      el('Check').disabled=!!running;
+      el('Install').hidden=true;
+      const status=el('ChannelStatus');
+      if(running) { status.textContent='Prüfe auf GitHub …'; return; }
+      if(checkFailed) { status.textContent='Prüfung fehlgeschlagen. Bitte später erneut versuchen.'; return; }
+      if(!latest) { status.textContent='Noch keine Prüfung erfolgt.'; return; }
+      const cmp=compareVersions(latest.version,installed);
+      const time=new Date(latest.at).toLocaleString('de-DE',{dateStyle:'short',timeStyle:'short'});
+      status.textContent=(cmp>0?'Neue Version verfügbar':cmp===0?'Du bist auf dem aktuellen Stand':'Installierte Version ist neuer')+
+        ' · GitHub '+latest.version+' · Geprüft am '+time;
+      if(cmp>0) installLink(channels[activeChannel],'Update installieren');
+    }
+    function checkActive(force=false) {
+      if(running) return running;
+      const age=latest?Date.now()-latest.at:Infinity;
+      if(!force && !checkFailed && age>=0 && age<6*3600000) { showResult(); return; }
+      checkFailed=false;
+      running=Promise.resolve().then(()=>fetchVersion(channels[activeChannel],new AbortController(),force))
+        .then(version=>{
+          if(!version) throw Error();
+          latest={version,at:Date.now()};
+          try { localStorage.setItem(cacheKey,JSON.stringify(latest)); } catch {}
+        }).catch(()=>{checkFailed=true;})
+        .finally(()=>{running=null;showResult();});
+      showResult();
+      return running;
     }
     async function selectChannel(id) {
       cancelCheck();
+      selectedChannel=id;
       const seq=checkId, target=channels[id], status=el('ChannelStatus');
       el('Install').hidden=true;
       el('Address').hidden=true;
       el('CopyLink').textContent='URL kopieren';
+      el('Check').hidden=id!==activeChannel;
       for(const [key,c] of Object.entries(channels)) {
         const button=el(c.name);
         button.textContent=c.name+(key===activeChannel?' · aktiv':'');
         button.classList.toggle('active',key===id);
         button.setAttribute('aria-pressed',String(key===id));
       }
-      if(id===activeChannel) {
-        status.textContent=target.name+' ist installiert. IITC verwaltet die automatischen Updates. In IITC Mobile sofort prüfen unter Einstellungen → Erweiterte Einstellungen → Updates für Benutzerplugins → Pluginupdate erzwingen.';
-        return;
-      }
+      if(id===activeChannel) { showResult(); return; }
       status.textContent=target.name+' wird auf GitHub geprüft …';
-      const request=controller=new AbortController();
-      const timer=setTimeout(()=>request.abort(),10000);
       try {
-        const response=await fetch(target.url,{signal:request.signal,credentials:'omit',
-          referrerPolicy:'no-referrer',cache:'no-store',redirect:'error'});
+        controller=new AbortController();
+        const version=await fetchVersion(target,controller,false);
         if(seq!==checkId) return;
-        if(response.status===404) {
+        if(!version) {
           status.textContent='Noch keine '+target.name+'-Version verfügbar. '+channels[activeChannel].name+' bleibt aktiv.';
           return;
         }
-        if(!response.ok) throw Error();
-        // Inspect only the header. Never execute downloaded code in the map.
-        const text=await response.text();
-        if(seq!==checkId) return;
-        const header=text.match(/^\/\/ ==UserScript==([\s\S]*?)\/\/ ==\/UserScript==/);
-        if(!header) throw Error();
-        const meta=Object.fromEntries(Array.from(header[1].matchAll(/^\/\/\s*@(\S+)[ \t]+(.+)$/gm),m=>[m[1],m[2].trim()]));
-        if(meta.id!=='iitc-plugin-key-manager@emgeka' || meta.updateURL!==target.url ||
-           meta.downloadURL!==target.url || !meta.version) throw Error();
-        status.textContent=target.name+' '+meta.version+' verfügbar. Zum Wechsel einmal in IITC installieren.';
-        el('Link').href=el('Address').value=target.url;
-        el('Install').hidden=false;
+        status.textContent=target.name+' '+version+' verfügbar. Zum Wechsel einmal in IITC installieren.';
+        installLink(target,'Installation öffnen');
       } catch {
         if(seq===checkId) status.textContent='GitHub-Prüfung fehlgeschlagen. Zum Wiederholen erneut auf '+target.name+' tippen.';
-      } finally { clearTimeout(timer); }
+      }
     }
+    el('Check').onclick=()=>checkActive(true);
     el('Updates').onclick=()=>showChannels(el('Channels').hidden);
     el('Stable').onclick=()=>selectChannel('stable');
     el('Beta').onclick=()=>selectChannel('beta');
@@ -667,7 +729,7 @@ function wrapper(info) {
       a.download='IITC-Keys.json'; document.body.append(a); a.click(); a.remove();
       setTimeout(()=>URL.revokeObjectURL(a.href),60000);
     };
-    const open=()=>{if(!box.open){box.showModal(); choose('stock');}};
+    const open=()=>{if(!box.open){box.showModal(); choose('stock'); checkActive();}};
     w.plugin.keyManager={open};
     el('Load').onclick=lookup;
     let timer;
@@ -709,7 +771,7 @@ function wrapper(info) {
 }
 (function(){
   const script=document.createElement('script');
-  script.textContent='('+wrapper.toString()+')('+JSON.stringify({script:{name:'Key Manager',version:'0.1.0.007'}})+');';
+  script.textContent='('+wrapper.toString()+')('+JSON.stringify({script:{name:'Key Manager',version:'0.1.0.008'}})+');';
   (document.head||document.documentElement).append(script);
   script.remove();
 })();
