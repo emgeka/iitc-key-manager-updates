@@ -4,7 +4,7 @@
 // @namespace      https://github.com/emgeka/iitc-key-manager
 // @author         emgeka
 // @category       Misc
-// @version        0.1.0.003
+// @version        0.1.0.004
 // @updateURL      https://raw.githubusercontent.com/emgeka/iitc-key-manager-updates/main/iitc-key-manager.user.js
 // @downloadURL    https://raw.githubusercontent.com/emgeka/iitc-key-manager-updates/main/iitc-key-manager.user.js
 // @description    Portal-Schlüssel in IITC Keys prüfen, ändern und austauschen.
@@ -18,6 +18,12 @@ function wrapper(info) {
   if (!w.plugin) w.plugin = function () {};
   function setup() {
     if (w.plugin.keyManager) return;
+    const activeChannel = 'beta';
+    const feed = 'https://raw.githubusercontent.com/emgeka/iitc-key-manager-updates/main/';
+    const channels = {
+      stable: {name:'Stable',url:feed+'stable/iitc-key-manager.user.js'},
+      beta: {name:'Beta',url:feed+'iitc-key-manager.user.js'}
+    };
     const prefix = 'emgeka.keyManager.v1.';
     const journal = prefix + 'undo';
     const valid = g => typeof g === 'string' && /^[a-zA-Z0-9._:-]+$/.test(g) &&
@@ -130,10 +136,23 @@ function wrapper(info) {
       #ekm .warn{color:#ffd090} #ekm [hidden]{display:none!important}
       #ekmLaunch{font:bold 14px system-ui;min-width:44px;background:#113643;color:#78f3dc}
       </style>
-      <header><div class="line"><b>Key Manager <small>0.1.0 · Beta 3</small></b><button id="kmClose" aria-label="Schließen">✕</button></div>
+      <header><div class="line"><b>Key Manager <small>0.1.0 · Beta 4</small></b>
+      <button id="kmUpdates" aria-expanded="false" aria-controls="kmChannels">Updates ▾</button><button id="kmClose" aria-label="Schließen">✕</button></div>
       <div id="kmTotal"></div>
       <div class="line"><button id="kmStock">Bestand</button><button id="kmEdit">Import & Korrektur</button></div></header>
       <main>
+      <section id="kmChannels" hidden class="row" aria-label="Update-Kanal">
+        <b>Update-Kanal</b>
+        <div class="line"><button class="grow" id="kmStable">Stable</button><button class="grow" id="kmBeta">Beta</button></div>
+        <small>Stable enthält freigegebene Versionen. Beta bringt neue Funktionen zum Testen.</small>
+        <p id="kmChannelStatus" role="status"></p>
+        <div id="kmInstall" hidden>
+          <div class="line"><a id="kmLink" target="_blank" rel="noopener noreferrer" style="color:#65e8cf;padding:10px 0">Installation öffnen ↗</a>
+          <button id="kmCopyLink">URL kopieren</button></div>
+          <input readonly hidden id="kmAddress" aria-label="Installationsadresse">
+          <small>Falls IITC nicht öffnet, die URL in der Pluginverwaltung installieren. Vorhandenes Plugin ersetzen und Karte neu laden.</small>
+        </div>
+      </section>
       <div id="kmRecovery" class="warn"></div><button id="kmUndo">Letzte Änderung zurücknehmen</button>
       <div id="kmSource" hidden>
       <div class="row"><button id="kmSelected">Markiertes Portal</button>
@@ -210,6 +229,7 @@ function wrapper(info) {
       render();
     }
     function choose(mode) {
+      if(!el('Channels').hidden) showChannels(false);
       section=mode; page=0; box.scrollTop=0; msg(''); refresh();
     }
     function invalidate() {
@@ -419,6 +439,79 @@ function wrapper(info) {
       }
     }
     for (const id of ['Text','Guid','Count']) el(id).oninput=invalidate;
+    // The host reads update URLs from the installed header. Only an installation changes channels.
+    let checkId=0, controller;
+    function cancelCheck() {
+      checkId++;
+      controller?.abort();
+      controller=null;
+    }
+    function showChannels(show) {
+      cancelCheck();
+      el('Channels').hidden=!show;
+      el('Updates').setAttribute('aria-expanded',String(show));
+      el('Updates').textContent=show?'Updates ▴':'Updates ▾';
+      if(show) { box.scrollTop=0; selectChannel(activeChannel); }
+    }
+    async function selectChannel(id) {
+      cancelCheck();
+      const seq=checkId, target=channels[id], status=el('ChannelStatus');
+      el('Install').hidden=true;
+      el('Address').hidden=true;
+      el('CopyLink').textContent='URL kopieren';
+      for(const [key,c] of Object.entries(channels)) {
+        const button=el(c.name);
+        button.textContent=c.name+(key===activeChannel?' · aktiv':'');
+        button.classList.toggle('active',key===id);
+        button.setAttribute('aria-pressed',String(key===id));
+      }
+      if(id===activeChannel) {
+        status.textContent=target.name+' ist installiert. IITC verwaltet die automatischen Updates.';
+        return;
+      }
+      status.textContent=target.name+' wird auf GitHub geprüft …';
+      const request=controller=new AbortController();
+      const timer=setTimeout(()=>request.abort(),10000);
+      try {
+        const response=await fetch(target.url,{signal:request.signal,credentials:'omit',
+          referrerPolicy:'no-referrer',cache:'no-store',redirect:'error'});
+        if(seq!==checkId) return;
+        if(response.status===404) {
+          status.textContent='Noch keine '+target.name+'-Version verfügbar. '+channels[activeChannel].name+' bleibt aktiv.';
+          return;
+        }
+        if(!response.ok) throw Error();
+        // Inspect only the header. Never execute downloaded code in the map.
+        const text=await response.text();
+        if(seq!==checkId) return;
+        const header=text.match(/^\/\/ ==UserScript==([\s\S]*?)\/\/ ==\/UserScript==/);
+        if(!header) throw Error();
+        const meta=Object.fromEntries(Array.from(header[1].matchAll(/^\/\/\s*@(\S+)[ \t]+(.+)$/gm),m=>[m[1],m[2].trim()]));
+        if(meta.id!=='iitc-plugin-key-manager@emgeka' || meta.updateURL!==target.url ||
+           meta.downloadURL!==target.url || !meta.version) throw Error();
+        status.textContent=target.name+' '+meta.version+' verfügbar. Zum Wechsel einmal in IITC installieren.';
+        el('Link').href=el('Address').value=target.url;
+        el('Install').hidden=false;
+      } catch {
+        if(seq===checkId) status.textContent='GitHub-Prüfung fehlgeschlagen. Zum Wiederholen erneut auf '+target.name+' tippen.';
+      } finally { clearTimeout(timer); }
+    }
+    el('Updates').onclick=()=>showChannels(el('Channels').hidden);
+    el('Stable').onclick=()=>selectChannel('stable');
+    el('Beta').onclick=()=>selectChannel('beta');
+    el('CopyLink').onclick=async()=>{
+      const seq=checkId;
+      try {
+        await navigator.clipboard.writeText(el('Address').value);
+        if(seq===checkId) el('CopyLink').textContent='Kopiert ✓';
+      } catch {
+        if(seq!==checkId) return;
+        const input=el('Address');
+        input.hidden=false; input.focus(); input.select();
+        el('CopyLink').textContent='URL manuell kopieren';
+      }
+    };
+    box.onclose=()=>showChannels(false);
     el('Close').onclick=()=>box.close();
     box.oncancel=e=>{if(busy)e.preventDefault();};
     el('Stock').onclick=()=>choose('stock');
@@ -498,7 +591,7 @@ function wrapper(info) {
 }
 (function(){
   const script=document.createElement('script');
-  script.textContent='('+wrapper.toString()+')('+JSON.stringify({script:{name:'Key Manager',version:'0.1.0.003'}})+');';
+  script.textContent='('+wrapper.toString()+')('+JSON.stringify({script:{name:'Key Manager',version:'0.1.0.004'}})+');';
   (document.head||document.documentElement).append(script);
   script.remove();
 })();
