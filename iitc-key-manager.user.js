@@ -1,0 +1,504 @@
+// ==UserScript==
+// @id             iitc-plugin-key-manager@emgeka
+// @name           IITC plugin: Key Manager
+// @namespace      https://github.com/emgeka/iitc-key-manager
+// @author         emgeka
+// @category       Misc
+// @version        0.1.0.003
+// @updateURL      https://raw.githubusercontent.com/emgeka/iitc-key-manager-updates/main/iitc-key-manager.user.js
+// @downloadURL    https://raw.githubusercontent.com/emgeka/iitc-key-manager-updates/main/iitc-key-manager.user.js
+// @description    Portal-Schlüssel in IITC Keys prüfen, ändern und austauschen.
+// @match          https://intel.ingress.com/*
+// @match          https://intel-x.ingress.com/*
+// @grant          none
+// ==/UserScript==
+function wrapper(info) {
+  'use strict';
+  const w = window;
+  if (!w.plugin) w.plugin = function () {};
+  function setup() {
+    if (w.plugin.keyManager) return;
+    const prefix = 'emgeka.keyManager.v1.';
+    const journal = prefix + 'undo';
+    const valid = g => typeof g === 'string' && /^[a-zA-Z0-9._:-]+$/.test(g) &&
+      !(g in Object.prototype) && !['keys','prototype'].includes(g);
+    const quantity = n => Number.isSafeInteger(n) && n >= 0;
+    const keys = () => w.plugin.keys?.keys && typeof w.plugin.keys.keys === 'object' &&
+      !Array.isArray(w.plugin.keys.keys) ? w.plugin.keys : null;
+    const writable = () => typeof keys()?.addKey === 'function';
+    function count(g) {
+      const k = keys();
+      if (!k || !valid(g)) return null;
+      const n = k.keys[g];
+      return n === undefined ? 0 : quantity(n) ? n : null;
+    }
+    function read(key, fallback) {
+      try { return JSON.parse(localStorage.getItem(key)) ?? fallback; } catch { return fallback; }
+    }
+    const names = new Map(Object.entries(read(prefix+'names', {})));
+    let dirty=false, cacheError=false;
+    const clean=(g,t)=>typeof t==='string' && t.trim()!==g ? t.trim() : '';
+    function cached(g) {
+      try { return clean(g,w.portalDetail?.get?.(g)?.title); }
+      catch { return ''; }
+    }
+    const title=g=>clean(g,w.portals?.[g]?.options?.data?.title) || cached(g) || clean(g,names.get(g));
+    function remember(g,t) {
+      const name=clean(g,t);
+      if(!valid(g) || !name || names.get(g)===name) return;
+      names.set(g,name); dirty=true;
+    }
+    function flushNames() {
+      if(!dirty) return;
+      try {
+        localStorage.setItem(prefix+'names',JSON.stringify(Object.fromEntries(names)));
+        dirty=false; cacheError=false;
+      } catch { cacheError=true; }
+    }
+    function collect() {
+      const bm=w.plugin.bookmarks;
+      for(const folders of [bm?.currentProject?.portals,bm?.bkmrksObj?.portals]) {
+        for(const folder of Object.values(folders || {})) {
+          for(const item of Object.values(folder?.bkmrk || {})) {
+            if(count(item?.guid)>0 && !names.has(item.guid)) remember(item.guid,item.label);
+          }
+        }
+      }
+      for(const g of Object.keys(keys()?.keys || {})) if(count(g)>0) remember(g,title(g));
+      flushNames();
+    }
+    const lookupAllowed=g=>/^[0-9a-f]{32}\.[0-9a-f]{1,4}$/i.test(g);
+    async function lookup() {
+      if(busy || typeof w.portalDetail?.request!=='function') return;
+      refresh();
+      const missing=stock.filter(r=>!r.title && lookupAllowed(r.guid));
+      if(!missing.length || !confirm('Bis zu '+missing.length+' Portaldetails nacheinander über IITC bei Intel abrufen? Nur Namen werden lokal gespeichert.')) return;
+      lock(true);
+      let loaded=0, failed=0, consecutive=0;
+      try {
+        for(const {guid:g} of missing) {
+          if(stop || consecutive>=3) break;
+          if(title(g) || !(count(g)>0)) continue;
+          msg('Namen laden · '+(loaded+failed+1)+' / '+missing.length);
+          let timeout;
+          try {
+            const result=await Promise.race([Promise.resolve(w.portalDetail.request(g)),
+              new Promise((_,reject)=>{timeout=setTimeout(()=>reject(Error('timeout')),20000);})]);
+            const t=clean(g,result?.title) || title(g);
+            if(!t) throw Error('Kein Name');
+            remember(g,t); flushNames(); loaded++; consecutive=0;
+          } catch(e) { failed++; consecutive=e?.message==='timeout'?3:consecutive+1; }
+          finally { clearTimeout(timeout); }
+          if(loaded+failed<missing.length && consecutive<3)
+            for(let i=0;i<20 && !stop;i++) await new Promise(resolve=>setTimeout(resolve,100));
+        }
+      } finally {
+        lock(false); refresh();
+        msg((stop?'Abgebrochen. ':consecutive>=3?'Abruf gestoppt. ':'')+loaded+' Namen geladen · '+failed+' fehlgeschlagen');
+      }
+    }
+    const confirmed = () => {
+      const a = read('emgeka.droneNavigator.v1.confirmedKeys', []);
+      return new Set(Array.isArray(a) ? a.filter(valid) : []);
+    };
+    const pause = () => new Promise(resolve => setTimeout(resolve, 10));
+    let busy = false, stop = false, preview = [], stock = [], section = 'stock', page = 0;
+    const box = document.createElement('dialog');
+    box.id = 'ekm';
+    box.lang = 'de';
+    box.innerHTML = `
+      <style>
+      #ekm{position:fixed;inset:0;margin:auto;padding:0;width:min(540px,96vw);max-width:96vw;
+        max-height:90vh;max-height:90dvh;overflow:auto;background:#0a202b;color:#effafa;
+        border:1px solid #337786;border-radius:12px;font:15px/1.45 system-ui;text-align:left;color-scheme:dark}
+      #ekm::backdrop{background:#00131c99}
+      #ekm *{box-sizing:border-box;overflow-wrap:anywhere}
+      #ekm header,#ekm footer{position:sticky;z-index:1;background:#103341;padding:9px 13px}
+      #ekm header{top:0} #ekm footer{bottom:0}
+      #ekm main{padding:10px 13px}
+      #ekm .line{display:flex;align-items:center;gap:7px;flex-wrap:wrap}
+      #ekm b,#ekm .grow{flex:1;min-width:80px}
+      #ekm button,#ekm input,#ekm textarea,#ekm .file,#ekmLaunch{
+        font:inherit;font-weight:500;min-height:42px;border:1px solid #417281;border-radius:7px;
+        padding:8px;color:#edffff;background:#143947;max-width:100%;margin:2px 0;cursor:pointer}
+      #ekm input,#ekm textarea{background:#061a24;width:100%;cursor:text;font-size:16px}
+      #ekm input[type=checkbox]{width:21px;min-height:21px;accent-color:#51e6ce;cursor:pointer}
+      #ekm button:disabled{opacity:.45;cursor:default}
+      #ekm .active,#ekm #kmApply,#ekm button:enabled:hover{background:#65e8cf;color:#00242c}
+      #ekm small{display:block;color:#a6c9d1;font-size:13px}
+      #ekm .row{padding:9px 0;border-bottom:1px solid #29505d}
+      #ekm .warn{color:#ffd090} #ekm [hidden]{display:none!important}
+      #ekmLaunch{font:bold 14px system-ui;min-width:44px;background:#113643;color:#78f3dc}
+      </style>
+      <header><div class="line"><b>Key Manager <small>0.1.0 · Beta 3</small></b><button id="kmClose" aria-label="Schließen">✕</button></div>
+      <div id="kmTotal"></div>
+      <div class="line"><button id="kmStock">Bestand</button><button id="kmEdit">Import & Korrektur</button></div></header>
+      <main>
+      <div id="kmRecovery" class="warn"></div><button id="kmUndo">Letzte Änderung zurücknehmen</button>
+      <div id="kmSource" hidden>
+      <div class="row"><button id="kmSelected">Markiertes Portal</button>
+      <input id="kmGuid" placeholder="Portal-GUID" aria-label="Portal-GUID">
+      <div class="line"><input class="grow" id="kmCount" inputmode="numeric" placeholder="Zielmenge" aria-label="Zielmenge">
+      <button id="kmManual">Prüfen</button></div></div>
+      <div class="row"><textarea id="kmText" rows="3" placeholder="JSON hier einfügen" aria-label="JSON"></textarea>
+      <div class="line"><label class="file">Datei öffnen<input hidden id="kmFile" type="file" accept=".json,application/json"></label>
+      <button id="kmParse">Text prüfen</button></div></div>
+      <div id="kmMeta"></div>
+      <label class="line"><input id="kmHide" type="checkbox" checked>Unveränderte ausblenden</label>
+      <button id="kmAll">Eindeutige Zugänge auswählen</button> <button id="kmNone">Auswahl aufheben</button></div>
+      <div id="kmInventory"><small id="kmMissing"></small><button id="kmLoad">Fehlende Namen laden</button><input id="kmSearch" type="search" placeholder="Portalname oder GUID" aria-label="Suche">
+      <button id="kmExport">JSON exportieren</button> <button id="kmCopy">JSON anzeigen</button></div>
+      <div id="kmRows"></div>
+      <div class="line"><button id="kmPrev">Zurück</button><span id="kmPage" class="grow"></span><button id="kmNext">Weiter</button></div>
+      </main>
+      <footer><small>Aktiver IITC Sync kann Änderungen und Rücknahmen an andere Geräte weitergeben.</small>
+      <div id="kmMsg" role="status" class="warn"></div>
+      <button id="kmApply">Auswahl übernehmen</button><button id="kmCancel" hidden>Abbrechen</button></footer>`;
+    document.body.append(box);
+    const el = id => box.querySelector('#km'+id);
+    const msg = t => el('Msg').textContent = t;
+    function backup() {
+      const raw = localStorage.getItem(journal);
+      if (raw === null) return null;
+      const j = JSON.parse(raw);
+      const seen = new Set();
+      if (!j || !Array.isArray(j.rows) || !['running','done','stopped','undo'].includes(j.state) ||
+        !j.rows.every(r => valid(r.g) && !seen.has(r.g) && seen.add(r.g) &&
+          quantity(r.from) && quantity(r.to) && ['new','pending','ok','back'].includes(r.status)))
+        throw Error('Sicherung beschädigt');
+      return j;
+    }
+    function save(j) {
+      const data = JSON.stringify(j);
+      localStorage.setItem(journal,data);
+      if (localStorage.getItem(journal)!==data) throw Error('Sicherung fehlgeschlagen');
+    }
+    function recovery() {
+      el('Undo').hidden = true;
+      try {
+        const j = backup();
+        const open = j?.rows.filter(r=>['ok','pending'].includes(r.status)) || [];
+        el('Recovery').textContent = !open.length ? '' :
+          (j.state==='done'?'':'Unterbrochener Vorgang · ') + open.length+' Einträge zur Rücknahme verfügbar.';
+        el('Undo').hidden = !open.length;
+        el('Undo').disabled = !writable();
+        return true;
+      } catch {
+        el('Recovery').textContent = 'Sicherung nicht lesbar. Schreiben gesperrt.';
+        return false;
+      }
+    }
+    function refresh() {
+      collect();
+      stock = [];
+      let sum = 0n, invalid = 0;
+      for (const g of Object.keys(keys()?.keys || {})) {
+        const n = count(g);
+        if (n===null) invalid++;
+        else if (n>0) { stock.push({guid:g,title:title(g),count:n}); sum += BigInt(n); }
+      }
+      el('Total').textContent = keys() ? stock.length+' Portale · '+sum+' Schlüssel'+
+        (invalid?' · '+invalid+' ungültig':'')+(writable()?'':' · nur Lesen') :
+        'IITC Keys fehlt. Nur Vorschau möglich.';
+      const missing=stock.filter(r=>!r.title);
+      el('Load').hidden=!missing.length;
+      el('Load').disabled=typeof w.portalDetail?.request!=='function' || !missing.some(r=>lookupAllowed(r.guid));
+      el('Missing').textContent=(missing.length?missing.length+' Portalnamen fehlen. '+(el('Load').disabled?'Kein Abruf möglich. ':''):'')+
+        (cacheError?'Namensspeicher voll. Neue Namen nur in dieser Sitzung.':'');
+      el('Copy').disabled = el('Export').disabled = !keys() || invalid>0;
+      recovery();
+      render();
+    }
+    function choose(mode) {
+      section=mode; page=0; box.scrollTop=0; msg(''); refresh();
+    }
+    function invalidate() {
+      if (!preview.length || busy) return;
+      preview=[]; page=0; el('Meta').textContent='';
+      render(); msg('Eingabe geändert. Bitte erneut prüfen.');
+    }
+    function edit(g) {
+      invalidate();
+      choose('edit');
+      el('Guid').value=g;
+      el('Count').value=count(g)??'';
+      el('Count').focus(); el('Count').select();
+    }
+    function selection() {
+      const n = preview.filter(r=>r.selected).length;
+      el('Apply').textContent = n+' Änderungen übernehmen';
+      el('Apply').disabled = busy || !n || !writable() || !recovery();
+    }
+    function render() {
+      const list = section==='stock';
+      el('Source').hidden=list; el('Inventory').hidden=!list; el('Apply').hidden=list;
+      el('Stock').classList.toggle('active',list); el('Edit').classList.toggle('active',!list);
+      const query=el('Search').value.trim().toLowerCase();
+      const rows=list ? stock.filter(r=>(r.guid+' '+r.title).toLowerCase().includes(query)) :
+        preview.filter(r=>!el('Hide').checked || !r.same);
+      const pages=Math.max(1,Math.ceil(rows.length/30));
+      page=Math.min(page,pages-1);
+      el('Prev').disabled=!page; el('Next').disabled=page===pages-1;
+      el('Page').textContent=rows.length+' Treffer · '+(page+1)+'/'+pages;
+      const root=el('Rows'); root.replaceChildren();
+      for (const r of rows.slice(page*30,page*30+30)) {
+        const row=document.createElement(list?'div':'label');
+        row.className='line row';
+        const label=document.createElement('div'); label.className='grow';
+        label.textContent=r.title || (r.guid?'Name unbekannt':'GUID fehlt');
+        const sub=document.createElement('small');
+        sub.textContent=r.guid;
+        label.append(sub);
+        if (list) {
+          const btn=document.createElement('button');
+          btn.textContent=r.count+' × ändern'; btn.onclick=()=>edit(r.guid);
+          row.append(label,btn);
+        } else {
+          const check=document.createElement('input'); check.type='checkbox';
+          check.disabled=!r.allowed; check.checked=!!r.selected;
+          check.onchange=()=>{r.selected=check.checked;selection();};
+          const note=document.createElement('small'); note.className='warn';
+          note.textContent=r.note; label.append(note);
+          const d=r.to-r.from;
+          row.append(check,label,(r.from??'?')+' → '+(r.to??'?')+
+            (r.to===null||r.from===null?'':' ('+(d>0?'+':'')+d+')'));
+        }
+        root.append(row);
+      }
+      selection();
+    }
+    function lock(value) {
+      busy=value; stop=false;
+      box.querySelector('main').inert=value;
+      box.querySelector('header').inert=value;
+      el('Apply').disabled=true; el('Cancel').hidden=!value;
+      el('Cancel').disabled=false;
+    }
+    function summary(changed,same,unknown,failed) {
+      return changed+' übernommen · '+same+' unverändert · '+unknown+' ungeklärt · '+failed+' fehlgeschlagen';
+    }
+    async function inspect(input, manual=false) {
+      if (busy) return;
+      choose('edit'); lock(true);
+      preview=[]; el('Meta').textContent=''; render();
+      try {
+        const data = manual ? input : JSON.parse(typeof input==='string'?input:await input.text());
+        if (data?.version!==1 || data.scope!=='partial' || !Array.isArray(data.keys))
+          throw Error('Erwartet werden Version 1, scope „partial“ und eine Liste „keys“.');
+        const rows=[], ids=new Set(), duplicates=new Set(), titles=new Map(), collisions=new Set();
+        const local=confirmed();
+        function register(t,g) {
+          const s=t.trim().toLowerCase();
+          if (!s) return;
+          if (titles.has(s) && titles.get(s)!==g) collisions.add(s);
+          titles.set(s,g);
+        }
+        for (const r of stock) register(r.title,r.guid);
+        for (const item of data.keys) {
+          if (rows.length%500===0) {
+            msg('Prüfe '+rows.length+' / '+data.keys.length); await pause();
+            if(stop) return msg('Prüfung abgebrochen. Keine Änderung.');
+          }
+          const g=typeof item?.guid==='string'?item.guid:'';
+          if(ids.has(g)) duplicates.add(g);
+          ids.add(g);
+          const t=typeof item?.title==='string'?item.title.trim():'';
+          const known=valid(g)?title(g):'';
+          register(t||known,g);
+          rows.push({guid:g,title:t||known,from:count(g),to:quantity(item?.count)?item.count:null,
+            mismatch:!!(t && known && t!==known)});
+        }
+        for (const r of rows) {
+          const g=r.guid;
+          const error=!valid(g)?'GUID ungültig':duplicates.has(g)?'Doppelte GUID – einzeln klären':
+            r.to===null?'Menge unbekannt oder ungültig':r.from===null?'Bestand unbekannt':'';
+          const warning=r.to===0 && local.has(g)?'Drone Navigator lokal bestätigt – prüfen':
+            r.mismatch?'Abweichender Name – GUID prüfen':
+            collisions.has(r.title.toLowerCase())?'Gleicher Name – GUID einzeln prüfen':
+            r.to===0?'Nullsetzung einzeln bestätigen':'';
+          r.same=!error && r.from===r.to && !(r.to===0 && local.has(g));
+          r.allowed=!error && r.from!==r.to;
+          r.note=error || warning;
+          r.auto=r.allowed && !warning && r.to>r.from;
+          r.selected=manual && r.allowed && !warning;
+        }
+        preview=rows;
+        const same=rows.filter(r=>r.same).length;
+        el('Meta').textContent=(typeof data.source==='string'?data.source:'Unbekannte Quelle')+' · '+
+          (typeof data.observedAt==='string'?data.observedAt:'Zeit unbekannt')+' · '+rows.length+
+          ' Zeilen · '+same+' unverändert · '+rows.filter(r=>!r.allowed&&!r.same).length+' ungeklärt';
+        msg('Zielmengen auswählen. Fehlende Portale bleiben unverändert.');
+      } catch(e) { msg(e instanceof SyntaxError?'JSON nicht lesbar.':e.message); }
+      finally { lock(false); refresh(); }
+    }
+
+    // Keys persists the entire map. Reject a stale tab before it can replace another tab's data.
+    function checkDisk(k) {
+      if (!k.KEY?.key) return;
+      const disk=JSON.parse(localStorage.getItem(k.KEY.key)||'{}');
+      if (!disk || Object.keys(disk).length!==Object.keys(k.keys).length ||
+          Object.keys(k.keys).some(g=>disk[g]!==k.keys[g]))
+        throw Error('Speicher und IITC Keys weichen ab. IITC neu laden.');
+    }
+    async function change(undo) {
+      if (busy || !writable() || !recovery()) return;
+      const k=keys();
+      let j=backup(), rows, same=0, failed=0, done=0, unknown=0, reason='', started=false;
+      if (undo) {
+        rows=j?.rows.filter(r=>['ok','pending'].includes(r.status)).reverse();
+        if (!rows?.length) return;
+        const possible=rows.filter(r=>count(r.g)===r.to);
+        const conflicts=rows.filter(r=>count(r.g)!==r.to && count(r.g)!==r.from);
+        const details=conflicts.slice(0,5).map(r=>r.g+' ('+count(r.g)+')').join('\n');
+        const uncertain=possible.filter(r=>r.status==='pending');
+        if(uncertain.length && !confirm('Schreibvorgang unterbrochen. Nur fortfahren, wenn dieser Zielwert aus dem Import stammt: '+uncertain.map(r=>r.g+' → '+r.to).join(', '))) return;
+        if(!confirm(possible.length+' Werte zurücksetzen? '+conflicts.length+' Konflikte bleiben geschützt.\n'+details+
+          '\nAktiver IITC Sync kann die Rücknahme weitergeben.')) return;
+        j.state='undo';
+      } else {
+        const chosen=preview.filter(r=>r.selected && r.allowed);
+        if(!chosen.length) return;
+        const replace=j?.rows.some(r=>['ok','pending'].includes(r.status));
+        if(!confirm(chosen.length+' Zielmengen übernehmen, davon '+chosen.filter(r=>!r.to).length+
+          ' auf null?\n'+(replace?'Die bisherige Rücknahme wird ersetzt.\n':'')+
+          'Aktiver IITC Sync kann diese Änderungen weitergeben.')) return;
+        same=preview.filter(r=>r.same).length;
+        unknown=preview.length-same-chosen.length;
+        rows=chosen.map(r=>({g:r.guid,from:r.from,to:r.to,status:'new'}));
+        j={state:'running',rows};
+      }
+      lock(true);
+      try {
+        checkDisk(k);
+        const stale=rows.filter(r=>count(r.g)!==r.from);
+        if(!undo && stale.length) throw Error('Bestand geändert. Erneut prüfen: '+stale.slice(0,3).map(r=>r.g).join(', '));
+        save(j); started=true;
+        let lastYield=Date.now();
+        for (let i=0;i<rows.length;i++) {
+          const r=rows[i];
+          if (i%10===0 || Date.now()-lastYield>65) {
+            msg((undo?'Rücknahme ':'Import ')+i+' / '+rows.length);
+            await pause(); lastYield=Date.now();
+            if(stop) { reason='Abgebrochen.'; break; }
+            checkDisk(k);
+            if(localStorage.getItem(journal)!==JSON.stringify(j)) throw Error('Sicherung extern geändert.');
+          }
+          const before=undo?r.to:r.from, after=undo?r.from:r.to;
+          if(k!==keys()) throw Error('IITC Keys gewechselt.');
+          if(count(r.g)!==before) {
+            if(undo && count(r.g)===after) { same++; r.status='back'; save(j); continue; }
+            unknown++; reason='Konflikt bei '+r.g+'. Geschützt.'; continue;
+          }
+          // Mark only the imminent write. A crash must never offer untouched rows for undo.
+          if(!undo) { r.status='pending'; save(j); }
+          try {
+            k.addKey(after-before,r.g);
+            if(count(r.g)!==after) throw Error('Zielwert nicht erreicht');
+          } catch(e) {
+            failed++; throw Error('Schreibfehler bei '+r.g+'. IITC neu laden und Sicherung prüfen.');
+          }
+          done++; r.status=undo?'back':'ok'; save(j);
+        }
+        j.state=stop?'stopped':'done'; save(j);
+        if(!undo) {
+          const completed=new Set(rows.filter(r=>r.status==='ok').map(r=>r.g));
+          for(const r of preview) if(completed.has(r.guid) && r.title && !r.mismatch) remember(r.guid,r.title);
+          flushNames();
+          if(cacheError) reason+=' Namen nicht gespeichert.';
+        }
+      } catch(e) {
+        reason=e.name==='QuotaExceededError'?'Speicher voll. Vorgang gestoppt.':e.message;
+      } finally {
+        lock(false);
+        if(started) {
+          preview=[]; el('Meta').textContent=''; choose('stock');
+        } else refresh();
+        const untouched=rows.length-done-failed-(undo?same:0);
+        msg((undo?'Rücknahme · ':'')+summary(done,same,undo?untouched:unknown,failed)+' '+reason+
+          (!undo && untouched?' '+untouched+' ausgewählte nicht geschrieben.':''));
+      }
+    }
+    for (const id of ['Text','Guid','Count']) el(id).oninput=invalidate;
+    el('Close').onclick=()=>box.close();
+    box.oncancel=e=>{if(busy)e.preventDefault();};
+    el('Stock').onclick=()=>choose('stock');
+    el('Edit').onclick=()=>choose('edit');
+    el('Selected').onclick=()=>valid(w.selectedPortal)?edit(w.selectedPortal):msg('Zuerst ein Portal markieren.');
+    el('Manual').onclick=()=>{
+      const guid=el('Guid').value.trim(), n=el('Count').value.trim();
+      inspect({version:1,scope:'partial',source:'Manuell',observedAt:new Date().toLocaleString('de-DE'),
+        keys:[{guid,count:/^\d+$/.test(n)?Number(n):null}]},true);
+    };
+    el('Parse').onclick=()=>inspect(el('Text').value);
+    el('File').onchange=e=>{
+      const file=e.target.files[0]; e.target.value='';
+      if(file) inspect(file);
+    };
+    el('Hide').onchange=el('Search').oninput=()=>{page=0; render();};
+    el('Prev').onclick=()=>{page--; render(); box.scrollTop=el('Rows').offsetTop-box.querySelector('header').offsetHeight;};
+    el('Next').onclick=()=>{page++; render(); box.scrollTop=el('Rows').offsetTop-box.querySelector('header').offsetHeight;};
+    el('All').onclick=()=>{for(const r of preview) if(r.auto) r.selected=true;render();};
+    el('None').onclick=()=>{for(const r of preview) r.selected=false;render();};
+    el('Apply').onclick=()=>change(false);
+    el('Undo').onclick=()=>change(true);
+    el('Cancel').onclick=()=>{stop=true;el('Cancel').disabled=true;};
+    el('Copy').onclick=()=>{
+      refresh(); if(el('Export').disabled) return msg('Export nicht verfügbar. Bestand prüfen.');
+      choose('edit'); invalidate();
+      el('Text').value=JSON.stringify({version:1,scope:'partial',source:'IITC Keys',observedAt:new Date().toISOString(),keys:stock},null,2);
+      el('Text').focus(); el('Text').select(); msg('JSON zum Kopieren markiert.');
+    };
+    el('Export').onclick=()=>{
+      refresh(); if(el('Export').disabled) return;
+      const data={version:1,scope:'partial',source:'IITC Keys',observedAt:new Date().toISOString(),keys:stock};
+      const json=JSON.stringify(data,null,2);
+      const a=document.createElement('a');
+      a.href=URL.createObjectURL(new Blob([json],{type:'application/json'}));
+      a.download='IITC-Keys.json'; document.body.append(a); a.click(); a.remove();
+      setTimeout(()=>URL.revokeObjectURL(a.href),60000);
+    };
+    const open=()=>{if(!box.open){box.showModal(); choose('stock');}};
+    w.plugin.keyManager={open};
+    el('Load').onclick=lookup;
+    let timer;
+    function updated() {
+      clearTimeout(timer);
+      timer=setTimeout(()=>{
+        if(busy) return;
+        if(box.open) refresh(); else collect();
+      },150);
+    }
+    function listen(event,fn) {
+      if(w.IITC?.hooks?.on) w.IITC.hooks.on(event,fn);
+      else w.addHook?.(event,fn);
+    }
+    for(const event of ['pluginKeysUpdateKey','pluginKeysRefreshAll','mapDataRefreshEnd']) listen(event,updated);
+    listen('portalAdded',data=>{
+      const options=data?.portal?.options;
+      if(count(options?.guid)>0) { remember(options.guid,options.data?.title); updated(); }
+    });
+    listen('portalDetailLoaded',data=>{
+      if(count(data?.guid)>0) { remember(data.guid,data.details?.title); updated(); }
+    });
+    collect();
+    const launch=document.createElement('button');
+    launch.id='ekmLaunch'; launch.textContent='KM'; launch.title='Key Manager'; launch.onclick=open;
+    if(w.L?.control && w.map) {
+      const control=w.L.control({position:'topleft'});
+      control.onAdd=()=>{w.L.DomEvent.disableClickPropagation(launch);return launch;};
+      control.addTo(w.map);
+    } else {
+      launch.style.cssText='position:fixed;left:8px;top:80px;z-index:2000';
+      document.body.append(launch);
+    }
+  }
+  setup.info=info;
+  (w.bootPlugins=w.bootPlugins||[]).push(setup);
+  if(w.iitcLoaded) setup();
+}
+(function(){
+  const script=document.createElement('script');
+  script.textContent='('+wrapper.toString()+')('+JSON.stringify({script:{name:'Key Manager',version:'0.1.0.003'}})+');';
+  (document.head||document.documentElement).append(script);
+  script.remove();
+})();
