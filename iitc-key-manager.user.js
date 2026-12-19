@@ -4,7 +4,7 @@
 // @namespace      https://github.com/emgeka/iitc-key-manager
 // @author         emgeka
 // @category       Misc
-// @version        0.1.0.006
+// @version        0.1.0.007
 // @updateURL      https://raw.githubusercontent.com/emgeka/iitc-key-manager-updates/main/iitc-key-manager.user.js
 // @downloadURL    https://raw.githubusercontent.com/emgeka/iitc-key-manager-updates/main/iitc-key-manager.user.js
 // @description    Portal-Schlüssel in IITC Keys prüfen, ändern und austauschen.
@@ -137,11 +137,21 @@ function wrapper(info) {
       #ekm .step{display:flex;align-items:center;gap:3px;max-width:100%}
       #ekm .step button{width:44px;height:44px;padding:0;font:600 23px/1 system-ui;touch-action:manipulation;user-select:none}
       #ekm .step span{font:600 18px system-ui;font-variant-numeric:tabular-nums;min-width:4ch;text-align:center}
+      #ekm .step .trash{margin-left:5px;background:transparent;border-color:transparent;color:#ffaba3}
+      #ekm .step .trash svg{display:block;margin:auto;pointer-events:none}
+      #ekm #kmRemoveDialog{position:fixed;inset:0;margin:auto;padding:18px;width:min(360px,92vw);color:#effafa;background:#103341;border:1px solid #417281;border-radius:12px}
+      #kmRemoveDialog::backdrop{background:#00131cbb}
+      #ekm #kmRemoveYes{background:#ffaba3;color:#421811}
       #ekm .row{padding:9px 0;border-bottom:1px solid #29505d}
       #ekm .warn{color:#ffd090} #ekm [hidden]{display:none!important}
       #ekmLaunch{font:bold 14px system-ui;min-width:44px;background:#113643;color:#78f3dc}
       </style>
-      <header><div class="line"><b>Key Manager <small>0.1.0 · Beta 6</small></b>
+      <dialog id="kmRemoveDialog" aria-labelledby="kmRemoveTitle" aria-describedby="kmRemoveText">
+        <b id="kmRemoveTitle"></b><p id="kmRemoveText"></p>
+        <div class="line"><button class="grow" id="kmRemoveNo" autofocus>Abbrechen</button>
+        <button class="grow" id="kmRemoveYes">Entfernen</button></div>
+      </dialog>
+      <header><div class="line"><b>Key Manager <small>0.1.0 · Beta 7</small></b>
       <button id="kmUpdates" aria-expanded="false" aria-controls="kmChannels">Updates ▾</button><button id="kmClose" aria-label="Schließen">✕</button></div>
       <div id="kmTotal"></div>
       <div class="line"><button id="kmStock">Bestand</button><button id="kmEdit">Import & Korrektur</button></div></header>
@@ -216,7 +226,8 @@ function wrapper(info) {
       const btn=el('StepUndo');
       btn.hidden=section!=='stock' || busy;
       try {
-        const last=backup(stepJournal)?.rows[0];
+        const saved=backup(stepJournal), last=saved?.rows[0];
+        btn.textContent=saved?.removed && last?.status!=='back'?'Entfernen rückgängig machen':'Letzten Tipp zurücknehmen';
         btn.disabled=!writable() || !last || last.status==='back' || count(last.g)!==last.to;
       } catch { btn.disabled=true; }
     }
@@ -306,14 +317,21 @@ function wrapper(info) {
           const name=r.title || r.guid;
           minus.setAttribute('aria-label',name+' – einen Schlüssel abziehen');
           plus.setAttribute('aria-label',name+' – einen Schlüssel hinzufügen');
+          const trash=document.createElement('button');
+          trash.className='trash';
+          trash.title='Aus dem Bestand entfernen';
+          trash.setAttribute('aria-label',name+' aus dem Bestand entfernen');
+          trash.innerHTML='<svg aria-hidden="true" width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M9 6V3h6v3M5 6l1 14q0 1 1 1h10q1 0 1-1l1-14M10 10v7m4-7v7"/></svg>';
+          trash.onclick=()=>askRemove(r);
           function paint() {
+            trash.disabled=!writable() || r.count===0;
             amount.textContent=String(r.count);
             minus.disabled=!writable() || r.count===0;
             plus.disabled=!writable() || r.count===Number.MAX_SAFE_INTEGER;
           }
           minus.onclick=()=>step(r,-1,paint);
           plus.onclick=()=>step(r,1,paint);
-          paint(); group.append(minus,amount,plus); row.append(label,group);
+          paint(); group.append(minus,amount,plus,trash); row.append(label,group);
         } else {
           const check=document.createElement('input'); check.type='checkbox';
           check.disabled=!r.allowed; check.checked=!!r.selected;
@@ -401,7 +419,27 @@ function wrapper(info) {
           Object.keys(k.keys).some(g=>disk[g]!==k.keys[g]))
         throw Error('Speicher und IITC Keys weichen ab. IITC neu laden.');
     }
-    function step(row,delta,paint) {
+    const removeDialog=el('RemoveDialog');
+    let pendingRemoval=null;
+    function askRemove(r) {
+      if(busy || removeDialog.open || !r.count || !writable()) return;
+      pendingRemoval={...r};
+      const ambiguous=!r.title || stock.some(other=>other.guid!==r.guid && other.title===r.title);
+      el('RemoveTitle').textContent=(r.title || 'Portal')+' entfernen?';
+      el('RemoveText').textContent=(ambiguous?r.guid+' · ':'')+
+        (r.count===1?'Der letzte Schlüssel wird':'Alle '+r.count+' Schlüssel werden')+
+        ' aus IITC Keys entfernt. Aktiver Sync kann die Änderung weitergeben.';
+      removeDialog.showModal();
+    }
+    removeDialog.oncancel=e=>{ e.stopPropagation(); pendingRemoval=null; };
+    el('RemoveNo').onclick=()=>{ pendingRemoval=null; removeDialog.close(); };
+    el('RemoveYes').onclick=()=>{
+      const snapshot=pendingRemoval;
+      pendingRemoval=null;
+      removeDialog.close();
+      if(snapshot && box.open) step(snapshot,-snapshot.count,null,true);
+    };
+    function step(row,delta,paint,removed=false) {
       if(busy || stepping || section!=='stock' || !writable()) return;
       const k=keys(), g=row.guid, from=row.count, to=from+delta;
       if(!quantity(to)) return;
@@ -414,15 +452,21 @@ function wrapper(info) {
            previous.rows.some(r=>r.status==='pending' && count(r.g)===r.to))
           if(!confirm('Letzter Tipp unterbrochen. Aktuellen Wert behalten und mit der Änderung fortfahren?')) return;
         const entry={g,from,to,status:'pending'};
-        const j={state:'running',rows:[entry]};
+        const j={state:'running',removed,rows:[entry]};
         save(j,stepJournal);
         stepping=true; attempted=true;
         k.addKey(delta,g);
         if(count(g)!==to) throw Error('Zielwert nicht erreicht.');
         entry.status='ok'; j.state='done'; save(j,stepJournal);
-        row.count=to;
-        paint();
-        msg('');
+        if(removed) {
+          displayed=displayed.filter(item=>item.guid!==g);
+          stepping=false;
+          msg((row.title || 'Portal')+' entfernt.');
+        } else {
+          row.count=to;
+          paint();
+          msg('');
+        }
         refresh();
       } catch(e) {
         stepping=false;
@@ -665,7 +709,7 @@ function wrapper(info) {
 }
 (function(){
   const script=document.createElement('script');
-  script.textContent='('+wrapper.toString()+')('+JSON.stringify({script:{name:'Key Manager',version:'0.1.0.006'}})+');';
+  script.textContent='('+wrapper.toString()+')('+JSON.stringify({script:{name:'Key Manager',version:'0.1.0.007'}})+');';
   (document.head||document.documentElement).append(script);
   script.remove();
 })();
