@@ -4,10 +4,10 @@
 // @namespace      https://github.com/emgeka/iitc-key-manager
 // @author         emgeka
 // @category       Misc
-// @version        0.1.0.013
+// @version        0.1.0.014
 // @updateURL      https://raw.githubusercontent.com/emgeka/iitc-key-manager-updates/main/iitc-key-manager.user.js
 // @downloadURL    https://raw.githubusercontent.com/emgeka/iitc-key-manager-updates/main/iitc-key-manager.user.js
-// @description    Key Manager 0.1.0-beta.13 – Portalschlüssel verwalten und Bestände austauschen
+// @description    Key Manager 0.1.0-beta.14 – Portalschlüssel verwalten und Bestände austauschen
 // @match          https://intel.ingress.com/*
 // @match          https://intel-x.ingress.com/*
 // @grant          none
@@ -146,12 +146,27 @@ function wrapper(info) {
       #ekm[open]{display:flex;flex-direction:column}
       #ekm main{min-height:0;flex:1;overflow:auto;overscroll-behavior:contain}
       #ekm header,#ekm footer{flex:none}
-      #ekm #kmDrag,#ekm #kmResize{touch-action:none;user-select:none;cursor:move}
-      #ekm #kmResize{position:absolute;bottom:0;right:0;cursor:nwse-resize;width:42px;height:42px;display:grid;place-items:center;color:#74e9d7;font-size:23px}
-      #ekm footer{padding-right:44px!important;min-height:42px}
+      #ekm #kmDrag,#ekm .grip{touch-action:none;user-select:none;-webkit-user-select:none}
+      #ekm #kmDrag{cursor:move;display:flex;flex-direction:column;justify-content:center;min-height:42px;min-width:0}
+      #ekm .line.titlebar{flex-wrap:nowrap;gap:4px}
+      #ekm .titlebar button{flex:none;padding:4px;min-width:38px;min-height:42px;margin:0}
+      #ekm #kmFold,#ekm #kmReset,#ekm #kmClose{font-size:21px;line-height:1}
+      #ekm .grip{position:absolute;bottom:0;right:0;cursor:nwse-resize;width:44px;height:44px;display:grid;place-items:end;padding:7px;color:#74e9d7;z-index:3}
+      #ekm .grip::after{content:"";width:21px;height:21px;background:repeating-linear-gradient(135deg,transparent 0 3px,currentColor 3px 5px);clip-path:polygon(100% 0,100% 100%,0 100%)}
+      #ekm #kmWest{left:0;right:auto;transform:scaleX(-1);cursor:nesw-resize}
+      #ekm .grip:focus-visible,#ekm #kmDrag:focus-visible{outline:2px solid #74e9d7;outline-offset:-3px}
+      #ekm footer{padding-inline:45px!important;min-height:44px;max-height:36%;overflow:auto}
+      #ekm.folded header{padding:4px 8px}
+      #ekm.folded #kmDrag{white-space:nowrap;overflow:hidden}
+      #ekm.folded #kmDrag small,#ekm.folded #kmUpdates,#ekm.folded #kmTotal,#ekm.folded .tabs,#ekm.folded main,#ekm.folded footer{display:none}
+      #ekm.narrow #kmDrag small{display:none}
+      #ekm.narrow .titlebar button{min-width:35px;font-size:14px}
+      #ekm.narrow header{padding-inline:6px}
+      #ekm.short #kmDrag small,#ekm.short #kmTotal,#ekm.short #kmSync{display:none}
+      #ekm.short header{max-height:45%;overflow:auto}
       #ekm select{font:inherit;color:inherit;background:#143947;padding:7px;min-height:42px;max-width:100%;border:1px solid #417281;border-radius:7px}
       #ekm .toolbar{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-bottom:6px}
-      #ekm .tabs{gap:4px}
+      #ekm .line.tabs{gap:4px}
       #ekm .tabs button{flex:1;white-space:nowrap;padding:6px 3px;font-size:14px}
       #ekm .tabs button.active{font-weight:650}
       #ekm .row small{font-variant-numeric:tabular-nums}
@@ -190,8 +205,8 @@ function wrapper(info) {
         <div class="line"><button class="grow" id="kmRemoveNo" autofocus>Abbrechen</button>
         <button class="grow" id="kmRemoveYes">Entfernen</button></div>
       </dialog>
-      <header><div class="line"><b id="kmDrag" title="Fenster verschieben">⠿ Key Manager <small>${activeChannel==="beta"?"Beta "+Number(installed.split(".").pop()):"Stable"} · ${installed}</small></b>
-      <button id="kmUpdates" aria-expanded="false" aria-controls="kmChannels">Updates ▾</button><button id="kmReset" title="Fenster zentrieren und Größe zurücksetzen" aria-label="Fenster zurücksetzen">⤢</button><button id="kmClose" aria-label="Schließen">✕</button></div>
+      <header><div class="line titlebar"><b id="kmDrag" tabindex="0" title="Fenster verschieben · Ziehen oder Pfeiltasten"><span>⠿ Key Manager</span> <small>${activeChannel==="beta"?"Beta "+Number(installed.split(".").pop()):"Stable"} · ${installed}</small></b>
+      <button id="kmUpdates" aria-expanded="false" aria-controls="kmChannels">Updates ▾</button><button id="kmFold" aria-expanded="true" aria-controls="kmBody" title="Einklappen" aria-label="Einklappen">−</button><button id="kmReset" title="Fenster zentrieren und Größe zurücksetzen" aria-label="Fenster zurücksetzen">↺</button><button id="kmClose" aria-label="Schließen">✕</button></div>
       <div id="kmTotal"></div>
       <div class="line tabs"><button id="kmStock">Bestand</button><button id="kmPortals">Portale</button><button id="kmDrone" hidden>Drohne</button><button id="kmEdit">Import</button></div></header>
       <main id="kmBody">
@@ -250,48 +265,102 @@ function wrapper(info) {
       </main>
       <footer><small id="kmSync">Aktiver IITC Sync kann Änderungen und Rücknahmen an andere Geräte weitergeben.</small>
       <div id="kmMsg" role="status" class="warn"></div>
-      <button id="kmStepUndo" hidden>Letzten Tipp zurücknehmen</button><button id="kmApply">Auswahl übernehmen</button><button id="kmCancel" hidden>Abbrechen</button><span id="kmResize" title="Größe ändern" aria-label="Größe ändern">◢</span></footer>`;
+      <button id="kmStepUndo" hidden>Letzten Tipp zurücknehmen</button><button id="kmApply">Auswahl übernehmen</button><button id="kmCancel" hidden>Abbrechen</button></footer>
+      <span class="grip" id="kmWest" tabindex="0" role="group" title="Größe ändern" aria-label="Größe links mit Pfeiltasten ändern"></span>
+      <span class="grip" id="kmResize" tabindex="0" role="group" title="Größe ändern" aria-label="Größe rechts mit Pfeiltasten ändern"></span>`;
     document.body.append(box);
     const el = id => box.querySelector('#km'+id);
     const msg = t => el('Msg').textContent = t;
     const body=el('Body'), frameKey=prefix+'window';
-    let frame=read(frameKey,null), gesture=null;
+    const clamp=(n,min,max)=>Math.min(max,Math.max(min,n));
+    const validFrame=r=>r && ['x','y','width','height'].every(k=>Number.isFinite(r[k])) && r.width>0 && r.height>0;
+    let frame=read(frameKey,null), gesture=null, folded=false;
+    if(!validFrame(frame)) frame=null;
+    function area() {
+      const vp=w.visualViewport;
+      return {width:vp?.width||w.innerWidth,height:vp?.height||w.innerHeight,
+        left:vp?.offsetLeft||0,top:vp?.offsetTop||0};
+    }
+    // Fit a temporary rectangle. Only an explicit user gesture changes the preference.
     function fitFrame(rect) {
-      const width=w.innerWidth, height=w.innerHeight;
+      const {width,height,left,top}=area();
       if(!width || !height) return;
-      const clamp=(n,min,max)=>Math.min(max,Math.max(min,n));
-      const validRect=rect && ['x','y','width','height'].every(k=>Number.isFinite(rect[k]));
-      const a=clamp(validRect?rect.width:Math.min(540,width-12),300,width);
-      const b=clamp(validRect?rect.height:Math.min(750,height-24),300,height);
-      const x=clamp(validRect?rect.x:(width-a)/2,0,width-a);
-      const y=clamp(validRect?rect.y:(height-b)/2,0,height-b);
-      Object.assign(box.style,{margin:'0',inset:'auto',left:x+'px',top:y+'px',width:a+'px',height:b+'px'});
+      const a=clamp(rect?.width??Math.min(540,width-12),300,width);
+      const full=clamp(rect?.height??Math.min(750,height-24),300,height);
+      const b=folded?Math.min(52,height):full;
+      const x=clamp(rect?.x??(width-a)/2,0,width-a);
+      const y=clamp(rect?.y??(height-full)/2,0,height-b);
+      Object.assign(box.style,{margin:'0',inset:'auto',left:(x+left)+'px',top:(y+top)+'px',width:a+'px',height:b+'px'});
       box.classList.toggle('compact',b<460);
-      return {x,y,width:a,height:b};
+      box.classList.toggle('narrow',a<365);
+      box.classList.toggle('short',!folded && b<280);
+      return {x,y,width:a,height:full};
     }
     function saveFrame() {
       try {localStorage.setItem(frameKey,JSON.stringify(frame));} catch {}
     }
-    for(const id of ['Drag','Resize']) {
+    function setFold(value) {
+      gesture=null;
+      folded=value;
+      box.classList.toggle('folded',value);
+      el('Resize').hidden=el('West').hidden=value;
+      const btn=el('Fold');
+      btn.textContent=value?'+':'−';
+      btn.title=value?'Aufklappen':'Einklappen';
+      btn.setAttribute('aria-label',btn.title);
+      btn.setAttribute('aria-expanded',String(!value));
+      fitFrame(frame);
+    }
+    function adjust(id,r,dx,dy) {
+      const {width,height}=area();
+      if(id==='Drag') {
+        const pos=fitFrame({...r,x:r.x+dx,y:r.y+dy});
+        frame={...pos,width:frame?.width??r.width,height:frame?.height??r.height};
+        return;
+      }
+      const west=id==='West', right=r.x+r.width;
+      const a=clamp(r.width+(west?-dx:dx),300,west?right:width-r.x);
+      const b=clamp(r.height+dy,300,height-r.y);
+      const pos=fitFrame({x:west?right-a:r.x,y:r.y,width:a,height:b});
+      frame={...pos,width:dx?a:(frame?.width??a),height:dy?b:(frame?.height??b)};
+    }
+    for(const id of ['Drag','Resize','West']) {
       const handle=el(id);
       handle.onpointerdown=e=>{
-        if(e.button!==0 || gesture || !e.isPrimary) return;
+        if(e.button!==0 || gesture || !e.isPrimary || (folded && id!=='Drag')) return;
         e.preventDefault();
         handle.setPointerCapture(e.pointerId);
-        gesture={id:e.pointerId,x:e.clientX,y:e.clientY,start:box.getBoundingClientRect()};
+        gesture={id:e.pointerId,x:e.clientX,y:e.clientY,start:fitFrame(frame),original:frame};
       };
       handle.onpointermove=e=>{
         if(!gesture || gesture.id!==e.pointerId) return;
-        const {start:r}=gesture, dx=e.clientX-gesture.x,dy=e.clientY-gesture.y;
-        frame=fitFrame(id==='Drag'?{x:r.left+dx,y:r.top+dy,width:r.width,height:r.height}:
-          {x:r.left,y:r.top,width:Math.min(w.innerWidth-r.left,r.width+dx),height:Math.min(w.innerHeight-r.top,r.height+dy)});
+        adjust(id,gesture.start,e.clientX-gesture.x,e.clientY-gesture.y);
       };
       handle.onpointerup=handle.onpointercancel=handle.onlostpointercapture=e=>{
-        if(gesture?.id===e.pointerId) {gesture=null;saveFrame();}
+        if(gesture?.id!==e.pointerId) return;
+        if(e.type==='pointercancel') {frame=gesture.original;fitFrame(frame);}
+        else saveFrame();
+        gesture=null;
+      };
+      handle.onkeydown=e=>{
+        if(!['ArrowUp','ArrowDown','ArrowLeft','ArrowRight'].includes(e.key)) return;
+        e.preventDefault(); e.stopPropagation();
+        const n=e.shiftKey?1:10;
+        adjust(id,fitFrame(frame),e.key==='ArrowLeft'?-n:e.key==='ArrowRight'?n:0,
+          e.key==='ArrowUp'?-n:e.key==='ArrowDown'?n:0);
+        saveFrame();
       };
     }
-    el('Reset').onclick=()=>{frame=null;fitFrame(null);saveFrame();};
-    w.addEventListener?.('resize',()=>{if(box.open) fitFrame(frame);});
+    el('Fold').onclick=()=>setFold(!folded);
+    el('Reset').onclick=()=>{gesture=null;frame=null;setFold(false);saveFrame();};
+    function fitVisible() {
+      if(!box.open) return;
+      if(gesture) {frame=gesture.original;gesture=null;}
+      fitFrame(frame);
+    }
+    w.addEventListener?.('resize',fitVisible);
+    w.visualViewport?.addEventListener('resize',fitVisible);
+    w.visualViewport?.addEventListener('scroll',fitVisible);
     box.onkeydown=e=>{if(e.key==='Escape' && !busy && !removeDialog.open) box.close();};
     function backup(key=journal) {
       const raw = localStorage.getItem(key);
@@ -1002,7 +1071,10 @@ function wrapper(info) {
       a.download='IITC-Keys.json'; document.body.append(a); a.click(); a.remove();
       setTimeout(()=>URL.revokeObjectURL(a.href),60000);
     };
-    const open=()=>{if(!box.open){checkCopies(); fitFrame(frame); box.show(); choose('stock'); checkActive();}};
+    const open=()=>{
+      if(box.open) { if(folded) setFold(false); return; }
+      checkCopies(); setFold(false); box.show(); choose('stock'); checkActive();
+    };
     w.plugin.keyManager={open,version:installed,fileName:info.fileName,channel:activeChannel,showDuplicate};
     checkCopies();
     el('Load').onclick=lookup;
@@ -1045,7 +1117,7 @@ function wrapper(info) {
 }
 (function(){
   const script=document.createElement('script');
-  const info={channel:'beta',fileName:'',mobileFile:false,script:{name:'Key Manager',version:'0.1.0.013'}};
+  const info={channel:'beta',fileName:'',mobileFile:false,script:{name:'Key Manager',version:'0.1.0.014'}};
   try {
     const source=new URL(document.currentScript?.src);
     info.mobileFile=source.hostname==='plugin.iitcm.localhost';
