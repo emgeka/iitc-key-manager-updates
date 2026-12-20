@@ -4,7 +4,7 @@
 // @namespace      https://github.com/emgeka/iitc-key-manager
 // @author         emgeka
 // @category       Misc
-// @version        0.1.0.008
+// @version        0.1.0.010
 // @updateURL      https://raw.githubusercontent.com/emgeka/iitc-key-manager-updates/main/iitc-key-manager.user.js
 // @downloadURL    https://raw.githubusercontent.com/emgeka/iitc-key-manager-updates/main/iitc-key-manager.user.js
 // @description    Portal-Schlüssel in IITC Keys prüfen, ändern und austauschen.
@@ -16,9 +16,31 @@ function wrapper(info) {
   'use strict';
   const w = window;
   if (!w.plugin) w.plugin = function () {};
+  const installed=info.script.version;
+  const activeChannel=info.channel;
+  const native=!!info.mobileFile || typeof w.app?.getVersionCode==='function' ||
+    typeof w.app?.reloadIITC==='function' || /IITC-Mobile\//i.test(w.navigator?.userAgent || '');
+  const identity=installed+(info.fileName?' · '+info.fileName:'');
+  function warnDuplicate(detail) {
+    if(w.__kmDuplicateNotice) return;
+    w.__kmDuplicateNotice='Key Manager wurde mehrfach geladen. '+detail+
+      ' Bitte in IITC unter Plugins nur eine Kopie aktivieren und IITC neu laden.';
+    w.plugin.keyManager?.showDuplicate?.();
+    w.alert?.(w.__kmDuplicateNotice);
+  }
+  if(w.plugin.keyManager || w.__kmRegistered) {
+    warnDuplicate('Übersprungen: '+identity+'.');
+    return;
+  }
+  w.__kmRegistered=true;
+  let initialized=false;
   function setup() {
-    if (w.plugin.keyManager) return;
-    const activeChannel = 'beta';
+    if(initialized) return;
+    initialized=true;
+    if(w.plugin.keyManager) {
+      warnDuplicate('Übersprungen: '+identity+'.');
+      return;
+    }
     const feed = 'https://raw.githubusercontent.com/emgeka/iitc-key-manager-updates/main/';
     const channels = {
       stable: {name:'Stable',url:feed+'stable/iitc-key-manager.user.js'},
@@ -142,6 +164,7 @@ function wrapper(info) {
       #ekm #kmRemoveDialog{position:fixed;inset:0;margin:auto;padding:18px;width:min(360px,92vw);color:#effafa;background:#103341;border:1px solid #417281;border-radius:12px}
       #kmRemoveDialog::backdrop{background:#00131cbb}
       #ekm #kmRemoveYes{background:#ffaba3;color:#421811}
+      #ekm .visit{color:#70edda;margin-top:3px}
       #ekm .row{padding:9px 0;border-bottom:1px solid #29505d}
       #ekm .warn{color:#ffd090} #ekm [hidden]{display:none!important}
       #ekmLaunch{font:bold 14px system-ui;min-width:44px;background:#113643;color:#78f3dc}
@@ -151,25 +174,35 @@ function wrapper(info) {
         <div class="line"><button class="grow" id="kmRemoveNo" autofocus>Abbrechen</button>
         <button class="grow" id="kmRemoveYes">Entfernen</button></div>
       </dialog>
-      <header><div class="line"><b>Key Manager <small>0.1.0 · Beta 8</small></b>
+      <header><div class="line"><b>Key Manager <small>${activeChannel==="beta"?"Beta "+Number(installed.split(".").pop()):"Stable"} · ${installed}</small></b>
       <button id="kmUpdates" aria-expanded="false" aria-controls="kmChannels">Updates ▾</button><button id="kmClose" aria-label="Schließen">✕</button></div>
       <div id="kmTotal"></div>
       <div class="line"><button id="kmStock">Bestand</button><button id="kmEdit">Import & Korrektur</button></div></header>
       <main>
+      <div class="warn" id="kmDuplicate" role="alert" hidden></div>
       <section id="kmChannels" hidden class="row" aria-label="Update-Kanal">
         <b>Update-Kanal</b>
         <div class="line"><button class="grow" id="kmStable">Stable</button><button class="grow" id="kmBeta">Beta</button></div>
         <small>Stable enthält freigegebene Versionen. Beta bringt neue Funktionen zum Testen.</small>
         <p id="kmInstalled"></p>
+        <small id="kmFileName" hidden></small>
+        <div id="kmAfter" role="status" hidden></div>
+        <div id="kmNative" hidden>
+          <p>IITC Mobile aktualisiert die vorhandene Plugindatei im eingestellten Prüfintervall.</p>
+          <details><summary>Jetzt aktualisieren</summary>
+            <p>Einstellungen → Erweiterte Einstellungen → Updates für Benutzerplugins → Pluginupdate erzwingen</p>
+            <small>Prüft alle aktivierten Benutzerplugins. Nach „Erweiterung aktualisiert“ IITC neu laden. Erneutes Hinzufügen per URL oder Datei kann Kopien anlegen.</small>
+          </details>
+          <button id="kmReload" hidden>IITC neu laden</button>
+        </div>
         <button id="kmCheck">Jetzt nach Updates suchen</button>
         <p id="kmChannelStatus" role="status"></p>
         <div id="kmInstall" hidden>
-          <div class="line"><a id="kmLink" target="_blank" rel="noopener noreferrer" style="color:#65e8cf;padding:10px 0">Installation öffnen ↗</a>
+          <div class="line"><a id="kmLink" target="_blank" rel="noopener noreferrer" style="color:#65e8cf;padding:10px 0">Skript öffnen ↗</a>
           <button id="kmCopyLink">URL kopieren</button></div>
           <input readonly hidden id="kmAddress" aria-label="Installationsadresse">
           <small>Falls IITC nicht öffnet, die URL in der Pluginverwaltung installieren. Vorhandenes Plugin ersetzen und Karte neu laden.</small>
         </div>
-        <small>IITC Mobile · Einstellungen → Erweiterte Einstellungen → Updates für Benutzerplugins → Pluginupdate erzwingen</small>
       </section>
       <div id="kmRecovery" class="warn"></div><button id="kmUndo">Letzte Übernahme zurücknehmen</button>
       <div id="kmSource" hidden>
@@ -183,7 +216,12 @@ function wrapper(info) {
       <div id="kmMeta"></div>
       <label class="line"><input id="kmHide" type="checkbox" checked>Unveränderte ausblenden</label>
       <button id="kmAll">Eindeutige Zugänge auswählen</button> <button id="kmNone">Auswahl aufheben</button></div>
-      <div id="kmInventory"><small id="kmMissing"></small><button id="kmLoad">Fehlende Namen laden</button><input id="kmSearch" type="search" placeholder="Portalname oder GUID" aria-label="Suche">
+      <div id="kmInventory">
+      <div id="kmVisitOptions" hidden>
+        <label class="line"><input id="kmVisits" type="checkbox">Drohnenbesuche anzeigen</label>
+        <label class="line" id="kmZeroOption" hidden><input id="kmZero" type="checkbox">Auch Portale ohne Schlüssel</label>
+      </div>
+      <small id="kmMissing"></small><button id="kmLoad">Fehlende Namen laden</button><input id="kmSearch" type="search" placeholder="Portalname oder GUID" aria-label="Suche">
       <button id="kmExport">JSON exportieren</button> <button id="kmCopy">JSON anzeigen</button></div>
       <div id="kmRows"></div>
       <div class="line"><button id="kmPrev">Zurück</button><span id="kmPage" class="grow"></span><button id="kmNext">Weiter</button></div>
@@ -277,8 +315,53 @@ function wrapper(info) {
       el('Apply').textContent = n+' Änderungen übernehmen';
       el('Apply').disabled = busy || !n || !writable() || !recovery();
     }
+    // Portal identities are joined by GUID in memory. Visits belong to Drone Navigator.
+    function knownPortals() {
+      const known=new Map();
+      function add(g,label) {
+        if(!valid(g) || known.has(g) || count(g)!==0) return;
+        known.set(g,{guid:g,title:title(g)||clean(g,label),count:0,reference:true});
+      }
+      for(const [g,t] of names) add(g,t);
+      for(const g of Object.keys(keys()?.keys || {})) add(g);
+      for(const g of Object.keys(w.portals || {})) add(g);
+      const bm=w.plugin.bookmarks;
+      for(const folders of [bm?.currentProject?.portals,bm?.bkmrksObj?.portals]) {
+        for(const folder of Object.values(folders || {})) {
+          for(const item of Object.values(folder?.bkmrk || {})) add(item?.guid,item?.label);
+        }
+      }
+      return known;
+    }
+    function visitText(nav,g) {
+      try {
+        const stats=nav.getVisitStats?.(g);
+        const n=stats?.confirmedCount;
+        if(quantity(n) && n>0) return 'Drohne · '+n+'× bestätigt';
+        if((stats?.visited ?? nav.hasVisited?.(g))===true) return 'Drohne · besucht';
+      } catch { /* Optional integration must not block inventory controls. */ }
+      return '';
+    }
+    const visitPrefs=read(prefix+'visitDisplay',null);
+    el('Visits').checked=visitPrefs?.show===true;
+    el('Zero').checked=visitPrefs?.zero===true;
+    el('Visits').onchange=el('Zero').onchange=()=>{
+      try { localStorage.setItem(prefix+'visitDisplay',JSON.stringify({
+        show:el('Visits').checked,zero:el('Zero').checked
+      })); } catch { msg('Anzeigeoptionen gelten nur für diese Sitzung.'); }
+      page=0;
+      render();
+    };
+    w.addEventListener?.('droneNavigator:visitsChanged',()=>{
+      if(box.open && section==='stock' && !busy) render();
+    });
     function render() {
       const list = section==='stock';
+      const nav=w.plugin?.droneNavigator;
+      const available=typeof nav?.getVisitStats==='function' || typeof nav?.hasVisited==='function';
+      const visits=list && available && el('Visits').checked;
+      el('VisitOptions').hidden=!available;
+      el('ZeroOption').hidden=!visits || !keys();
       el('Source').hidden=list; el('Inventory').hidden=!list; el('Apply').hidden=list;
       el('Stock').classList.toggle('active',list); el('Edit').classList.toggle('active',!list);
       const query=el('Search').value.trim().toLowerCase();
@@ -294,7 +377,13 @@ function wrapper(info) {
         displayed=keep.concat([...latest.values()]);
       }
       stepUndoState();
-      const rows=list ? displayed.filter(r=>(r.guid+' '+r.title).toLowerCase().includes(query)) :
+      let view=displayed;
+      if(visits && el('Zero').checked && keys()) {
+        const extra=knownPortals();
+        for(const r of displayed) extra.delete(r.guid);
+        view=displayed.concat([...extra.values()]);
+      }
+      const rows=list ? view.filter(r=>(r.guid+' '+r.title).toLowerCase().includes(query)) :
         preview.filter(r=>!el('Hide').checked || !r.same);
       const pages=Math.max(1,Math.ceil(rows.length/30));
       page=Math.min(page,pages-1);
@@ -306,12 +395,23 @@ function wrapper(info) {
         row.className='line row';
         const label=document.createElement('div'); label.className='grow';
         label.textContent=r.title || (r.guid?'Name unbekannt':'GUID fehlt');
+        if(visits) {
+          const value=visitText(nav,r.guid);
+          if(value) {
+            const note=document.createElement('small');
+            note.className='visit'; note.textContent=value; label.append(note);
+          }
+        }
         if (!list) {
           const sub=document.createElement('small');
           sub.textContent=r.guid;
           label.append(sub);
         }
-        if (list) {
+        if (r.reference && list) {
+          const empty=document.createElement('small');
+          empty.textContent='0 Schlüssel';
+          row.append(label,empty);
+        } else if (list) {
           const group=document.createElement('div'); group.className='step';
           const minus=document.createElement('button'), plus=document.createElement('button');
           const amount=document.createElement('span');
@@ -559,7 +659,6 @@ function wrapper(info) {
     }
     for (const id of ['Text','Guid','Count']) el(id).oninput=invalidate;
     // The host reads update URLs from the installed header. Only an installation changes channels.
-    const installed=info.script.version;
     const cacheKey=prefix+'update.'+activeChannel+'.'+installed;
     const versionOK=v=>typeof v==='string' && /^\d{1,8}(?:\.\d{1,8}){2,3}$/.test(v);
     function compareVersions(a,b) {
@@ -573,7 +672,42 @@ function wrapper(info) {
     const cachedUpdate=read(cacheKey,null);
     let latest=versionOK(cachedUpdate?.version) && Number.isSafeInteger(cachedUpdate.at)?cachedUpdate:null;
     let selectedChannel=activeChannel, checkId=0, controller, running=null, checkFailed=false;
-    el('Installed').textContent='Installiert · '+channels[activeChannel].name+' '+installed;
+    el('Installed').textContent='Aktiv · '+channels[activeChannel].name+' '+installed;
+    if(info.fileName) {
+      el('FileName').textContent='Aktive Datei · '+info.fileName;
+      el('FileName').hidden=false;
+    }
+    function showDuplicate() {
+      if(!w.__kmDuplicateNotice) return;
+      el('Duplicate').textContent=w.__kmDuplicateNotice;
+      el('Duplicate').hidden=false;
+    }
+    function checkCopies() {
+      const km=(w.bootPlugins || []).filter(fn=>fn?.info?.script?.name==='Key Manager');
+      if(km.length>1) warnDuplicate('Aktiv: '+identity+'.');
+      showDuplicate();
+    }
+    el('Native').hidden=!native;
+    if(native) {
+      el('Check').textContent='Version auf GitHub prüfen';
+      el('Reload').hidden=typeof w.app?.reloadIITC!=='function';
+      el('Reload').onclick=()=>{
+        if(!busy && typeof w.app?.reloadIITC==='function' &&
+           confirm('IITC mit den vorhandenen Dateien neu laden? Ungespeicherte Eingaben gehen verloren.'))
+          w.app.reloadIITC(false);
+      };
+      try {
+        const lastKey=prefix+'lastRun.'+activeChannel;
+        const previous=localStorage.getItem(lastKey);
+        if(versionOK(previous) && previous!==installed) {
+          el('After').hidden=false;
+          el('After').textContent=compareVersions(installed,previous)>0?
+            'Aktualisiert von '+previous+' auf '+installed+'.':
+            'Vorher lief '+previous+'. Bitte auf mehrere aktive Kopien prüfen.';
+        }
+        localStorage.setItem(lastKey,installed);
+      } catch { /* Optional version history. */ }
+    }
     function badge() {
       const newer=!checkFailed && latest && compareVersions(latest.version,installed)>0;
       el('Updates').textContent=(newer?'Updates • Neu':'Updates')+(el('Channels').hidden?' ▾':' ▴');
@@ -609,6 +743,7 @@ function wrapper(info) {
       } finally { clearTimeout(timer); }
     }
     function installLink(target,label) {
+      if(native) return;
       el('Link').href=el('Address').value=target.url;
       el('Link').textContent=label+' ↗';
       el('Install').hidden=false;
@@ -626,9 +761,13 @@ function wrapper(info) {
       const time=new Date(latest.at).toLocaleString('de-DE',{dateStyle:'short',timeStyle:'short'});
       status.textContent=(cmp>0?'Neue Version verfügbar':cmp===0?'Du bist auf dem aktuellen Stand':'Installierte Version ist neuer')+
         ' · GitHub '+latest.version+' · Geprüft am '+time;
-      if(cmp>0) installLink(channels[activeChannel],'Update installieren');
+      if(cmp>0) {
+        if(native) status.textContent+=' · Bitte über „Jetzt aktualisieren“ in IITC prüfen.';
+        else installLink(channels[activeChannel],'Skript öffnen');
+      }
     }
     function checkActive(force=false) {
+      if(native && !force) { showResult(); return; }
       if(running) return running;
       const age=latest?Date.now()-latest.at:Infinity;
       if(!force && !checkFailed && age>=0 && age<6*3600000) { showResult(); return; }
@@ -667,8 +806,9 @@ function wrapper(info) {
           status.textContent='Noch keine '+target.name+'-Version verfügbar. '+channels[activeChannel].name+' bleibt aktiv.';
           return;
         }
-        status.textContent=target.name+' '+version+' verfügbar. Zum Wechsel einmal in IITC installieren.';
-        installLink(target,'Installation öffnen');
+        status.textContent=target.name+' '+version+' verfügbar. '+channels[activeChannel].name+' bleibt aktiv.';
+        if(native) status.textContent+=' Für einen Kanalwechsel die vorhandene Datei durch die andere Kanaldatei ersetzen. Nur eine Kopie aktivieren.';
+        else installLink(target,'Skript öffnen');
       } catch {
         if(seq===checkId) status.textContent='GitHub-Prüfung fehlgeschlagen. Zum Wiederholen erneut auf '+target.name+' tippen.';
       }
@@ -729,8 +869,9 @@ function wrapper(info) {
       a.download='IITC-Keys.json'; document.body.append(a); a.click(); a.remove();
       setTimeout(()=>URL.revokeObjectURL(a.href),60000);
     };
-    const open=()=>{if(!box.open){box.showModal(); choose('stock'); checkActive();}};
-    w.plugin.keyManager={open};
+    const open=()=>{if(!box.open){checkCopies(); box.showModal(); choose('stock'); checkActive();}};
+    w.plugin.keyManager={open,version:installed,fileName:info.fileName,channel:activeChannel,showDuplicate};
+    checkCopies();
     el('Load').onclick=lookup;
     let timer;
     function updated() {
@@ -771,7 +912,16 @@ function wrapper(info) {
 }
 (function(){
   const script=document.createElement('script');
-  script.textContent='('+wrapper.toString()+')('+JSON.stringify({script:{name:'Key Manager',version:'0.1.0.008'}})+');';
+  const info={channel:'beta',fileName:'',mobileFile:false,script:{name:'Key Manager',version:'0.1.0.010'}};
+  try {
+    const source=new URL(document.currentScript?.src);
+    info.mobileFile=source.hostname==='plugin.iitcm.localhost';
+    if(info.mobileFile || source.pathname.endsWith('.user.js')) {
+      const name=decodeURIComponent(source.pathname.split('/').pop()).split(/[\\/]/).pop();
+      if(name && name.length<=240 && !/[\x00-\x1f]/.test(name)) info.fileName=name;
+    }
+  } catch { /* Inline injections may not expose a source URL. */ }
+  script.textContent='('+wrapper.toString()+')('+JSON.stringify(info)+');';
   (document.head||document.documentElement).append(script);
   script.remove();
 })();
