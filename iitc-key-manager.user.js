@@ -4,10 +4,10 @@
 // @namespace      https://github.com/emgeka/iitc-key-manager
 // @author         emgeka
 // @category       Misc
-// @version        0.1.0.010
+// @version        0.1.0.011
 // @updateURL      https://raw.githubusercontent.com/emgeka/iitc-key-manager-updates/main/iitc-key-manager.user.js
 // @downloadURL    https://raw.githubusercontent.com/emgeka/iitc-key-manager-updates/main/iitc-key-manager.user.js
-// @description    Portal-Schlüssel in IITC Keys prüfen, ändern und austauschen.
+// @description    Key Manager 0.1.0-beta.11 – Portalschlüssel verwalten und Bestände austauschen
 // @match          https://intel.ingress.com/*
 // @match          https://intel-x.ingress.com/*
 // @grant          none
@@ -912,7 +912,7 @@ function wrapper(info) {
 }
 (function(){
   const script=document.createElement('script');
-  const info={channel:'beta',fileName:'',mobileFile:false,script:{name:'Key Manager',version:'0.1.0.010'}};
+  const info={channel:'beta',fileName:'',mobileFile:false,script:{name:'Key Manager',version:'0.1.0.011'}};
   try {
     const source=new URL(document.currentScript?.src);
     info.mobileFile=source.hostname==='plugin.iitcm.localhost';
