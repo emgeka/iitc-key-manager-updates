@@ -4,10 +4,10 @@
 // @namespace      https://github.com/emgeka/iitc-key-manager
 // @author         emgeka
 // @category       Misc
-// @version        0.1.0.012
+// @version        0.1.0.013
 // @updateURL      https://raw.githubusercontent.com/emgeka/iitc-key-manager-updates/main/iitc-key-manager.user.js
 // @downloadURL    https://raw.githubusercontent.com/emgeka/iitc-key-manager-updates/main/iitc-key-manager.user.js
-// @description    Key Manager 0.1.0-beta.12 – Portalschlüssel verwalten und Bestände austauschen
+// @description    Key Manager 0.1.0-beta.13 – Portalschlüssel verwalten und Bestände austauschen
 // @match          https://intel.ingress.com/*
 // @match          https://intel-x.ingress.com/*
 // @grant          none
@@ -151,7 +151,9 @@ function wrapper(info) {
       #ekm footer{padding-right:44px!important;min-height:42px}
       #ekm select{font:inherit;color:inherit;background:#143947;padding:7px;min-height:42px;max-width:100%;border:1px solid #417281;border-radius:7px}
       #ekm .toolbar{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-bottom:6px}
-      #ekm .tabs button{flex:1;white-space:nowrap;padding:6px}
+      #ekm .tabs{gap:4px}
+      #ekm .tabs button{flex:1;white-space:nowrap;padding:6px 3px;font-size:14px}
+      #ekm .tabs button.active{font-weight:650}
       #ekm .row small{font-variant-numeric:tabular-nums}
       #ekm.compact header,#ekm.compact footer{padding-top:3px;padding-bottom:3px}
       #ekm.compact #kmTotal,#ekm.compact #kmSync{display:none}
@@ -191,7 +193,7 @@ function wrapper(info) {
       <header><div class="line"><b id="kmDrag" title="Fenster verschieben">⠿ Key Manager <small>${activeChannel==="beta"?"Beta "+Number(installed.split(".").pop()):"Stable"} · ${installed}</small></b>
       <button id="kmUpdates" aria-expanded="false" aria-controls="kmChannels">Updates ▾</button><button id="kmReset" title="Fenster zentrieren und Größe zurücksetzen" aria-label="Fenster zurücksetzen">⤢</button><button id="kmClose" aria-label="Schließen">✕</button></div>
       <div id="kmTotal"></div>
-      <div class="line tabs"><button id="kmStock">Bestand</button><button id="kmDrone" hidden>Drohne</button><button id="kmEdit">Import</button></div></header>
+      <div class="line tabs"><button id="kmStock">Bestand</button><button id="kmPortals">Portale</button><button id="kmDrone" hidden>Drohne</button><button id="kmEdit">Import</button></div></header>
       <main id="kmBody">
       <div class="warn" id="kmDuplicate" role="alert" hidden></div>
       <section id="kmChannels" hidden class="row" aria-label="Update-Kanal">
@@ -231,11 +233,12 @@ function wrapper(info) {
       <label class="line"><input id="kmHide" type="checkbox" checked>Unveränderte ausblenden</label>
       <button id="kmAll">Eindeutige Zugänge auswählen</button> <button id="kmNone">Auswahl aufheben</button></div>
       <div id="kmInventory">
-      <div id="kmVisitOptions" hidden><label class="line"><input id="kmVisits" type="checkbox">Besuche bei Schlüsseln anzeigen</label></div>
+      <div id="kmVisitOptions" hidden><label class="line"><input id="kmVisits" type="checkbox">Drohnenstatus pro Portal anzeigen</label></div>
       <div id="kmFilters" hidden>
         <div class="toolbar">
-          <select id="kmScope" aria-label="Schlüssel filtern"><option value="all">Alle Besuche</option><option value="with">Mit Schlüssel</option><option value="without">Ohne Schlüssel</option></select>
-          <select id="kmSort" aria-label="Besuche sortieren"><option value="name">Name A–Z</option><option value="recent">Letzte Landung</option><option value="frequent">Meiste Landungen</option><option value="keys">Meiste Schlüssel</option></select>
+          <select id="kmOrigin" aria-label="Portalquelle und Name"><option value="all">Alle bekannten Portale</option><option value="saved">Im Namensspeicher</option><option value="map">Auf der Karte geladen</option><option value="unnamed">Ohne Namen</option></select>
+          <select id="kmScope" aria-label="Schlüssel filtern"><option value="all">Alle Bestände</option><option value="with">Mit Schlüssel</option><option value="without">Ohne Schlüssel</option></select>
+          <select id="kmSort" aria-label="Portale sortieren"><option value="name">Name A–Z</option><option id="kmRecent" value="recent">Letzte Landung</option><option id="kmFrequent" value="frequent">Meiste Landungen</option><option value="keys">Meiste Schlüssel</option></select>
         </div>
         <small id="kmVisitSummary"></small>
       </div>
@@ -350,7 +353,9 @@ function wrapper(info) {
     function choose(mode) {
       if(!el('Channels').hidden) showChannels(false);
       if(section!==mode) el('Search').value='';
-      if(mode==='drone' && section!=='drone') el('Scope').value='all';
+      if(mode!==section && (mode==='drone' || mode==='portals')) {
+        el('Scope').value='all'; el('Origin').value='all'; el('Sort').value='name';
+      }
       displayed=null; section=mode; page=0; body.scrollTop=0; msg(''); refresh();
     }
     function invalidate() {
@@ -377,12 +382,15 @@ function wrapper(info) {
       try {
         const stats=nav.getVisitStats?.(g);
         const n=quantity(stats?.confirmedCount)?stats.confirmedCount:0;
-        if(!n && (stats?.visited ?? nav.hasVisited?.(g))!==true) return null;
+        if(!n) {
+          const seen=stats?.visited ?? nav.hasVisited?.(g);
+          if(seen!==true) return seen===false?null:undefined;
+        }
         const time=n?Date.parse(stats.lastConfirmedAt):NaN;
         return {n,time:Number.isFinite(time)?time:0,text:n?'Drohne · '+n+'× bestätigt':'Drohne · besucht'};
-      } catch { return null; }
+      } catch { return undefined; }
     }
-    function droneRows(nav) {
+    function portalRows(nav,drone) {
       const ids=new Map();
       function add(g,t='') {
         if(!valid(g)) return;
@@ -392,12 +400,17 @@ function wrapper(info) {
       const manual=read('emgeka.droneNavigator.v1.manualVisits',[]);
       if(Array.isArray(manual)) for(const item of manual) if(Array.isArray(item)) add(item[0]);
       for(const r of Object.values(read('emgeka.droneNavigator.v1.jumps',{}))) {
-        if(r?.result==='Erfolgreich') {
-          const t=clean(r.to?.id,r.to?.name);
-          add(r.to?.id,/^-?\d+\.\d+,\s*-?\d+\.\d+$/.test(t)?'':t);
+        if(!drone && r?.from) {
+          const t=clean(r.from.id,r.from.name);
+          add(r.from.id,/^-?\d+\.\d+,\s*-?\d+\.\d+$/.test(t)?'':t);
+        }
+        if(!drone || r?.result==='Erfolgreich') {
+          const t=clean(r?.to?.id,r?.to?.name);
+          add(r?.to?.id,/^-?\d+\.\d+,\s*-?\d+\.\d+$/.test(t)?'':t);
         }
       }
       for(const [g,item] of Object.entries(w.plugin.dh_visits?.droneVisited || {})) if(item?.visited===true) add(g);
+      if(!drone) for(const g of confirmed()) add(g);
       for(const g of names.keys()) add(g);
       for(const g of Object.keys(keys()?.keys || {})) add(g);
       for(const g of Object.keys(w.portals || {})) add(g);
@@ -409,21 +422,33 @@ function wrapper(info) {
       }
       const found=[];
       for(const [guid,hint] of ids) {
-        const data=visit(nav,guid);
-        if(!data) continue;
+        const data=nav?visit(nav,guid):null;
+        if(drone && !data) continue;
         const t=title(guid)||hint;
-        if(t) remember(guid,t);
+        if(drone && t) remember(guid,t);
         found.push({guid,title:t,count:count(guid),reference:true,data});
       }
       flushNames();
       const scope=el('Scope').value, order=el('Sort').value;
+      const origin=el('Origin').value;
       const withKeys=found.filter(r=>r.count>0).length;
-      el('VisitSummary').textContent=found.length+' besuchte Portale · '+(keys()?withKeys+' mit Schlüssel':'Schlüsselbestand unbekannt');
+      const visited=found.filter(r=>r.data).length;
+      el('VisitSummary').textContent=found.length+(drone?' besuchte Portale':' bekannte Portale')+
+        (nav && !drone?' · '+visited+' mit Drohnenbesuch':'')+
+        (keys()?' · '+withKeys+' mit Schlüssel':' · Schlüsselbestand unbekannt');
       el('Scope').disabled=!keys();
       if(!keys()) el('Scope').value='all';
-      const filtered=found.filter(r=>!keys() || (scope==='with'?r.count>0:scope==='without'?r.count===0:true));
+      const filtered=found.filter(r=>{
+        if(!drone) {
+          if(origin==='saved' && !clean(r.guid,names.get(r.guid))) return false;
+          if(origin==='map' && !w.portals?.[r.guid]) return false;
+          if(origin==='unnamed' && r.title) return false;
+        }
+        return !keys() || (scope==='with'?r.count>0:scope==='without'?r.count===0:true);
+      });
       return filtered.sort((a,b)=>{
-        const d=order==='recent'?b.data.time-a.data.time:order==='frequent'?b.data.n-a.data.n:
+        const d=order==='recent'?(b.data?.time||0)-(a.data?.time||0):
+          order==='frequent'?(b.data?.n||0)-(a.data?.n||0):
           order==='keys'?(b.count??-1)-(a.count??-1):0;
         return d || Number(!a.title)-Number(!b.title) || byName.compare(a.title,b.title) || a.guid.localeCompare(b.guid);
       });
@@ -434,7 +459,7 @@ function wrapper(info) {
       try { localStorage.setItem(prefix+'visitDisplay',JSON.stringify({show:el('Visits').checked})); } catch {}
       render();
     };
-    el('Scope').onchange=el('Sort').onchange=()=>{page=0;render();};
+    el('Origin').onchange=el('Scope').onchange=el('Sort').onchange=()=>{page=0;render();};
     // Navigator 16 dispatches its event just before persisting a new jump.
     w.addEventListener?.('droneNavigator:visitsChanged',()=>Promise.resolve().then(()=>{
       if(box.open && section!=='edit' && !busy) render();
@@ -444,17 +469,23 @@ function wrapper(info) {
       const available=typeof nav?.getVisitStats==='function' || typeof nav?.hasVisited==='function';
       if(section==='drone' && !available) section='stock';
       const list=section!=='edit', drone=section==='drone';
-      const visits=list && available && (drone || el('Visits').checked);
+      const portals=section==='portals', catalog=portals || drone;
+      const visits=list && available && (catalog || el('Visits').checked);
+      el('Portals').classList.toggle('active',portals);
+      el('Origin').hidden=!portals;
+      el('Total').hidden=catalog;
+      el('Recent').hidden=el('Frequent').hidden=!available;
+      if(!available && ['recent','frequent'].includes(el('Sort').value)) el('Sort').value='name';
       el('Drone').hidden=!available;
       el('Drone').classList.toggle('active',drone);
-      el('VisitOptions').hidden=!available || drone;
-      el('Filters').hidden=!drone;
-      el('Exports').hidden=el('Backups').hidden=el('Sync').hidden=drone;
+      el('VisitOptions').hidden=!available || catalog;
+      el('Filters').hidden=!catalog;
+      el('Exports').hidden=el('Backups').hidden=el('Sync').hidden=catalog;
       el('Source').hidden=list; el('Inventory').hidden=!list; el('Apply').hidden=list;
       el('Stock').classList.toggle('active',section==='stock'); el('Edit').classList.toggle('active',!list);
       const query=el('Search').value.trim().toLowerCase();
       // Keep locally zeroed rows at their original positions until the view changes.
-      if(list && !drone) {
+      if(list && !catalog) {
         const latest=new Map(stock.map(r=>[r.guid,r]));
         const keep=[];
         for(const old of displayed || []) {
@@ -465,7 +496,7 @@ function wrapper(info) {
         displayed=keep.concat([...latest.values()]);
       }
       stepUndoState();
-      const view=drone?droneRows(nav):displayed;
+      const view=catalog?portalRows(available?nav:null,drone):displayed;
       const rows=list ? view.filter(r=>(r.guid+' '+r.title).toLowerCase().includes(query)) :
         preview.filter(r=>!el('Hide').checked || !r.same);
       missingRows=list?rows.filter(r=>!r.title):[];
@@ -479,9 +510,9 @@ function wrapper(info) {
       el('Prev').disabled=!page; el('Next').disabled=page===pages-1;
       el('Page').textContent=rows.length+' Treffer · '+(page+1)+'/'+pages;
       const root=el('Rows'); root.replaceChildren();
-      if(drone && !rows.length) {
+      if(catalog && !rows.length) {
         const empty=document.createElement('p');
-        empty.textContent=query || el('Scope').value==='with' || el('Scope').value==='without'?
+        empty.textContent=portals?'Keine Portale für diese Auswahl.':query || el('Scope').value==='with' || el('Scope').value==='without'?
           'Keine Besuche für diese Auswahl.':'Keine Besuche im Drone Navigator gefunden. Drone-Helper-Markierungen dort übernehmen.';
         root.append(empty);
       }
@@ -491,11 +522,15 @@ function wrapper(info) {
         const label=document.createElement('div'); label.className='grow';
         label.textContent=r.title || (r.guid?'Name unbekannt':'GUID fehlt');
         if(visits) {
-          const data=r.data || visit(nav,r.guid);
+          const data=catalog?r.data:visit(nav,r.guid);
           if(data) {
-            const value=data.text+(drone && data.time?' · '+new Date(data.time).toLocaleDateString('de-DE'):'');
+            const value=data.text+(catalog && data.time?' · '+new Date(data.time).toLocaleDateString('de-DE'):'');
             const note=document.createElement('small');
             note.className='visit'; note.textContent=value; label.append(note);
+          } else {
+            const note=document.createElement('small');
+            note.textContent=data===undefined?'Drohne · Status unbekannt':'Drohne · kein Besuch erfasst';
+            label.append(note);
           }
         }
         if (!list) {
@@ -928,6 +963,7 @@ function wrapper(info) {
     box.onclose=()=>showChannels(false);
     el('Close').onclick=()=>box.close();
     box.oncancel=e=>{if(busy)e.preventDefault();};
+    el('Portals').onclick=()=>choose('portals');
     el('Drone').onclick=()=>choose('drone');
     el('Stock').onclick=()=>choose('stock');
     el('Edit').onclick=()=>choose('edit');
@@ -1009,7 +1045,7 @@ function wrapper(info) {
 }
 (function(){
   const script=document.createElement('script');
-  const info={channel:'beta',fileName:'',mobileFile:false,script:{name:'Key Manager',version:'0.1.0.012'}};
+  const info={channel:'beta',fileName:'',mobileFile:false,script:{name:'Key Manager',version:'0.1.0.013'}};
   try {
     const source=new URL(document.currentScript?.src);
     info.mobileFile=source.hostname==='plugin.iitcm.localhost';
