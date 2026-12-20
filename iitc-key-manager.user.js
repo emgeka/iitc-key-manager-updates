@@ -4,10 +4,10 @@
 // @namespace      https://github.com/emgeka/iitc-key-manager
 // @author         emgeka
 // @category       Misc
-// @version        0.1.0.014
+// @version        0.1.0.015
 // @updateURL      https://raw.githubusercontent.com/emgeka/iitc-key-manager-updates/main/iitc-key-manager.user.js
 // @downloadURL    https://raw.githubusercontent.com/emgeka/iitc-key-manager-updates/main/iitc-key-manager.user.js
-// @description    Key Manager 0.1.0-beta.14 – Portalschlüssel verwalten und Bestände austauschen
+// @description    Key Manager 0.1.0-beta.15 – Portalschlüssel verwalten und Bestände austauschen
 // @match          https://intel.ingress.com/*
 // @match          https://intel-x.ingress.com/*
 // @grant          none
@@ -137,6 +137,8 @@ function wrapper(info) {
     box.id = 'ekm';
     box.lang = 'de';
     box.setAttribute('aria-label','Key Manager');
+    const displayVersion=activeChannel==='beta'
+      ? installed.split('.').slice(0,3).join('.')+'-beta.'+Number(installed.split('.').pop()) : installed;
     box.innerHTML = `
       <style>
       #ekm{position:fixed;inset:0;margin:auto;padding:0;width:min(540px,96vw);max-width:96vw;
@@ -147,39 +149,35 @@ function wrapper(info) {
       #ekm main{min-height:0;flex:1;overflow:auto;overscroll-behavior:contain}
       #ekm header,#ekm footer{flex:none}
       #ekm #kmDrag,#ekm .grip{touch-action:none;user-select:none;-webkit-user-select:none}
-      #ekm #kmDrag{cursor:move;display:flex;flex-direction:column;justify-content:center;min-height:42px;min-width:0}
-      #ekm .line.titlebar{flex-wrap:nowrap;gap:4px}
-      #ekm .titlebar button{flex:none;padding:4px;min-width:38px;min-height:42px;margin:0}
-      #ekm #kmFold,#ekm #kmReset,#ekm #kmClose{font-size:21px;line-height:1}
+      #ekm header.titlebar{display:flex;align-items:center;gap:6px;padding:7px 10px;background:#10293d;color:#62e8f4;font:700 13px/1.4 system-ui,sans-serif;user-select:none;touch-action:none}
+      #ekm #kmDrag{cursor:grab;display:flex;align-items:center;align-self:stretch;gap:6px;flex:1;min-width:0}
+      #ekm #kmDrag:active{cursor:grabbing}
+      #ekm #kmDrag .caption{display:flex;flex-wrap:wrap;align-items:center;flex:1;min-width:0;gap:0 6px}
+      #ekm #kmDrag small{font-size:11px;color:#afd1dd;margin-left:auto}
+      #ekm header.titlebar button{flex:none;width:34px;min-width:0;min-height:34px;margin:0;padding:6px;font:inherit;color:inherit;background:#153348;border:1px solid #336079;border-radius:6px;touch-action:manipulation}
+      #ekm header.titlebar button:hover{border-color:#5ce8ff;color:#62e8f4;background:#153348}
+      @media(max-width:600px){#ekm header.titlebar{padding:5px 8px} #ekm header.titlebar button{min-height:38px}}
       #ekm .grip{position:absolute;bottom:0;right:0;cursor:nwse-resize;width:44px;height:44px;display:grid;place-items:end;padding:7px;color:#74e9d7;z-index:3}
       #ekm .grip::after{content:"";width:21px;height:21px;background:repeating-linear-gradient(135deg,transparent 0 3px,currentColor 3px 5px);clip-path:polygon(100% 0,100% 100%,0 100%)}
       #ekm #kmWest{left:0;right:auto;transform:scaleX(-1);cursor:nesw-resize}
       #ekm .grip:focus-visible,#ekm #kmDrag:focus-visible{outline:2px solid #74e9d7;outline-offset:-3px}
       #ekm footer{padding-inline:45px!important;min-height:44px;max-height:36%;overflow:auto}
-      #ekm.folded header{padding:4px 8px}
-      #ekm.folded #kmDrag{white-space:nowrap;overflow:hidden}
-      #ekm.folded #kmDrag small,#ekm.folded #kmUpdates,#ekm.folded #kmTotal,#ekm.folded .tabs,#ekm.folded main,#ekm.folded footer{display:none}
-      #ekm.narrow #kmDrag small{display:none}
-      #ekm.narrow .titlebar button{min-width:35px;font-size:14px}
-      #ekm.narrow header{padding-inline:6px}
-      #ekm.short #kmDrag small,#ekm.short #kmTotal,#ekm.short #kmSync{display:none}
-      #ekm.short header{max-height:45%;overflow:auto}
+      #ekm.folded main,#ekm.folded footer,#ekm.short #kmSync{display:none}
       #ekm select{font:inherit;color:inherit;background:#143947;padding:7px;min-height:42px;max-width:100%;border:1px solid #417281;border-radius:7px}
       #ekm .toolbar{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-bottom:6px}
       #ekm .line.tabs{gap:4px}
       #ekm .tabs button{flex:1;white-space:nowrap;padding:6px 3px;font-size:14px}
       #ekm .tabs button.active{font-weight:650}
       #ekm .row small{font-variant-numeric:tabular-nums}
-      #ekm.compact header,#ekm.compact footer{padding-top:3px;padding-bottom:3px}
-      #ekm.compact #kmTotal,#ekm.compact #kmSync{display:none}
-      #ekm.compact #kmDrag small{display:none}
+      #ekm.compact footer{padding-top:3px;padding-bottom:3px}
+      #ekm.compact #kmSync{display:none}
       #ekm *{box-sizing:border-box;overflow-wrap:anywhere}
       #ekm header,#ekm footer{position:sticky;z-index:1;background:#103341;padding:9px 13px}
       #ekm header{top:0} #ekm footer{bottom:0}
       #ekm main{padding:10px 13px}
       #ekm .line{display:flex;align-items:center;gap:7px;flex-wrap:wrap}
       #ekm b,#ekm .grow{flex:1;min-width:80px}
-      #ekm button,#ekm input,#ekm textarea,#ekm .file,#ekmLaunch{
+      #ekm button,#ekm input,#ekm textarea,#ekm .file{
         font:inherit;font-weight:500;min-height:42px;border:1px solid #417281;border-radius:7px;
         padding:8px;color:#edffff;background:#143947;max-width:100%;margin:2px 0;cursor:pointer}
       #ekm input,#ekm textarea{background:#061a24;width:100%;cursor:text;font-size:16px}
@@ -198,18 +196,22 @@ function wrapper(info) {
       #ekm .visit{color:#70edda;margin-top:3px}
       #ekm .row{padding:9px 0;border-bottom:1px solid #29505d}
       #ekm .warn{color:#ffd090} #ekm [hidden]{display:none!important}
-      #ekmLaunch{font:bold 14px system-ui;min-width:44px;background:#113643;color:#78f3dc}
+      #ekmLaunch{width:36px;height:36px;border-radius:5px;background:#10293d;color:#62e8f4;border:1px solid #336079;cursor:pointer;font:bold 13px system-ui}
+      #ekmLaunch[aria-pressed=true]{background:#62e8f4;color:#091828}
       </style>
       <dialog id="kmRemoveDialog" aria-labelledby="kmRemoveTitle" aria-describedby="kmRemoveText">
         <b id="kmRemoveTitle"></b><p id="kmRemoveText"></p>
         <div class="line"><button class="grow" id="kmRemoveNo" autofocus>Abbrechen</button>
         <button class="grow" id="kmRemoveYes">Entfernen</button></div>
       </dialog>
-      <header><div class="line titlebar"><b id="kmDrag" tabindex="0" title="Fenster verschieben · Ziehen oder Pfeiltasten"><span>⠿ Key Manager</span> <small>${activeChannel==="beta"?"Beta "+Number(installed.split(".").pop()):"Stable"} · ${installed}</small></b>
-      <button id="kmUpdates" aria-expanded="false" aria-controls="kmChannels">Updates ▾</button><button id="kmFold" aria-expanded="true" aria-controls="kmBody" title="Einklappen" aria-label="Einklappen">−</button><button id="kmReset" title="Fenster zentrieren und Größe zurücksetzen" aria-label="Fenster zurücksetzen">↺</button><button id="kmClose" aria-label="Schließen">✕</button></div>
-      <div id="kmTotal"></div>
-      <div class="line tabs"><button id="kmStock">Bestand</button><button id="kmPortals">Portale</button><button id="kmDrone" hidden>Drohne</button><button id="kmEdit">Import</button></div></header>
+      <header class="titlebar">
+        <div id="kmDrag" tabindex="0" title="Fenster verschieben · Ziehen oder Pfeiltasten"><span aria-hidden="true">⠿</span><span class="caption">Key Manager <small>${displayVersion}</small></span></div>
+        <button id="kmReset" title="Position und Größe zurücksetzen" aria-label="Position und Größe zurücksetzen">↺</button>
+        <button id="kmFold" aria-expanded="true" aria-controls="kmBody" title="Einklappen" aria-label="Einklappen">−</button>
+        <button id="kmClose" title="Schließen" aria-label="Schließen">×</button>
+      </header>
       <main id="kmBody">
+      <button id="kmUpdates" aria-expanded="false" aria-controls="kmChannels">Updates ▾</button>
       <div class="warn" id="kmDuplicate" role="alert" hidden></div>
       <section id="kmChannels" hidden class="row" aria-label="Update-Kanal">
         <b>Update-Kanal</b>
@@ -235,6 +237,9 @@ function wrapper(info) {
           <small>Falls IITC nicht öffnet, die URL in der Pluginverwaltung installieren. Vorhandenes Plugin ersetzen und Karte neu laden.</small>
         </div>
       </section>
+      <div id="kmTotal"></div>
+      <div class="line tabs"><button id="kmStock">Bestand</button><button id="kmPortals">Portale</button><button id="kmDrone" hidden>Drohne</button><button id="kmEdit">Import</button></div>
+
       <div id="kmBackups"><div id="kmRecovery" class="warn"></div><button id="kmUndo">Letzte Übernahme zurücknehmen</button></div>
       <div id="kmSource" hidden>
       <div class="row"><button id="kmSelected">Markiertes Portal</button>
@@ -268,6 +273,8 @@ function wrapper(info) {
       <button id="kmStepUndo" hidden>Letzten Tipp zurücknehmen</button><button id="kmApply">Auswahl übernehmen</button><button id="kmCancel" hidden>Abbrechen</button></footer>
       <span class="grip" id="kmWest" tabindex="0" role="group" title="Größe ändern" aria-label="Größe links mit Pfeiltasten ändern"></span>
       <span class="grip" id="kmResize" tabindex="0" role="group" title="Größe ändern" aria-label="Größe rechts mit Pfeiltasten ändern"></span>`;
+    for(const event of ['pointerdown','mousedown','touchstart','click','dblclick','wheel'])
+      box.addEventListener?.(event,e=>e.stopPropagation());
     document.body.append(box);
     const el = id => box.querySelector('#km'+id);
     const msg = t => el('Msg').textContent = t;
@@ -287,12 +294,13 @@ function wrapper(info) {
       if(!width || !height) return;
       const a=clamp(rect?.width??Math.min(540,width-12),300,width);
       const full=clamp(rect?.height??Math.min(750,height-24),300,height);
-      const b=folded?Math.min(52,height):full;
+      box.style.width=a+'px';
+      const b=folded?Math.min((box.querySelector('header').offsetHeight||50)+2,height):full;
       const x=clamp(rect?.x??(width-a)/2,0,width-a);
       const y=clamp(rect?.y??(height-full)/2,0,height-b);
       Object.assign(box.style,{margin:'0',inset:'auto',left:(x+left)+'px',top:(y+top)+'px',width:a+'px',height:b+'px'});
       box.classList.toggle('compact',b<460);
-      box.classList.toggle('narrow',a<365);
+
       box.classList.toggle('short',!folded && b<280);
       return {x,y,width:a,height:full};
     }
@@ -361,7 +369,7 @@ function wrapper(info) {
     w.addEventListener?.('resize',fitVisible);
     w.visualViewport?.addEventListener('resize',fitVisible);
     w.visualViewport?.addEventListener('scroll',fitVisible);
-    box.onkeydown=e=>{if(e.key==='Escape' && !busy && !removeDialog.open) box.close();};
+    box.onkeydown=e=>{if(e.key==='Escape' && !busy && !removeDialog.open) hide();};
     function backup(key=journal) {
       const raw = localStorage.getItem(key);
       if (raw === null) return null;
@@ -1029,8 +1037,19 @@ function wrapper(info) {
         el('CopyLink').textContent='URL manuell kopieren';
       }
     };
-    box.onclose=()=>showChannels(false);
-    el('Close').onclick=()=>box.close();
+    let scroll=0;
+    function markOpen(value) {
+      launch.setAttribute('aria-pressed',String(value));
+      launch.title=value?'Key Manager ausblenden':'Key Manager öffnen';
+    }
+    function hide() {
+      if(busy || removeDialog.open) return;
+      scroll=body.scrollTop;
+      box.close();
+      markOpen(false);
+    }
+    box.onclose=()=>markOpen(!!box.open);
+    el('Close').onclick=hide;
     box.oncancel=e=>{if(busy)e.preventDefault();};
     el('Portals').onclick=()=>choose('portals');
     el('Drone').onclick=()=>choose('drone');
@@ -1073,7 +1092,8 @@ function wrapper(info) {
     };
     const open=()=>{
       if(box.open) { if(folded) setFold(false); return; }
-      checkCopies(); setFold(false); box.show(); choose('stock'); checkActive();
+      checkCopies(); box.show(); setFold(false); markOpen(true);
+      refresh(); body.scrollTop=scroll; checkActive();
     };
     w.plugin.keyManager={open,version:installed,fileName:info.fileName,channel:activeChannel,showDuplicate};
     checkCopies();
@@ -1101,7 +1121,9 @@ function wrapper(info) {
     });
     collect();
     const launch=document.createElement('button');
-    launch.id='ekmLaunch'; launch.textContent='KM'; launch.title='Key Manager'; launch.onclick=open;
+    launch.id='ekmLaunch'; launch.textContent='KM'; launch.setAttribute('aria-controls','ekm');
+    launch.onclick=()=>box.open?hide():open();
+    markOpen(false);
     if(w.L?.control && w.map) {
       const control=w.L.control({position:'topleft'});
       control.onAdd=()=>{w.L.DomEvent.disableClickPropagation(launch);return launch;};
@@ -1117,7 +1139,7 @@ function wrapper(info) {
 }
 (function(){
   const script=document.createElement('script');
-  const info={channel:'beta',fileName:'',mobileFile:false,script:{name:'Key Manager',version:'0.1.0.014'}};
+  const info={channel:'beta',fileName:'',mobileFile:false,script:{name:'Key Manager',version:'0.1.0.015'}};
   try {
     const source=new URL(document.currentScript?.src);
     info.mobileFile=source.hostname==='plugin.iitcm.localhost';
